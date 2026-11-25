@@ -479,18 +479,19 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
     report.objectsOut = out.length;
 
     // ---- terrain
+    const name = opt.name ?? pcLevelName(pc.header);
     const floors = pc.terrain.filter((L) => L.type === 0);
     const water: WaterContext = {
         pcWater: pc.terrain.filter((L) => L.type === LAYER_TYPE_WATER),
         groundAt: (x, z, y) => terrainGroundBelow(floors, x, z, y),
     };
+    const converted = pc.terrain.map((L) => convertLayer(L, pc, opt, report, water));
     const terrain = linkFarWater(
-        pc.terrain.map((L) => convertLayer(L, pc, opt, report, water)),
+        /(?:^| - )Wartok Canyons$/i.test(name) ? joinWartokBridgeWater(converted) : converted,
         waterVisibleCells(),
     );
 
     // ---- header
-    const name = opt.name ?? pcLevelName(pc.header);
     // The template's splat dependency names its own level (`Level 1A - Surdana_splats`); the engine opens that file next to
     // the level being loaded, so a native level transition (no start-level redirect that rewrites the name) would ask
     // for a file the pack does not have. Name it after this level: its mangled stem is the pack's `<first 6>TS`.
@@ -846,6 +847,87 @@ export function inertWaterLayer(L: TerrainLayer): TerrainLayer {
         vertexMask: ps2VertexMask(L.width, L.height, cellTexLeft),
         source: 'ps2',
     };
+}
+
+/** The rope-bridge river has a visible strip of riverbed where PS2 water layers 213 and 214 meet. */
+export function joinWartokBridgeWater(layers: TerrainLayer[]): TerrainLayer[] {
+    const near = layers.find(
+        (L) =>
+            L.id === 316 &&
+            L.type === LAYER_TYPE_WATER &&
+            L.originX === 84 &&
+            L.originZ === 82 &&
+            L.width === 5 &&
+            L.height === 2,
+    );
+    const far = layers.find(
+        (L) =>
+            L.id === 315 &&
+            L.type === LAYER_TYPE_WATER &&
+            L.originX === 84 &&
+            L.originZ === 84 &&
+            L.width === 3 &&
+            L.height === 4,
+    );
+    if (!near || !far) return layers;
+    const width = near.width;
+    const height = near.height + far.height;
+    const stride = width + 1;
+    const seam = near.height * stride;
+    for (let x = 0; x <= far.width; x++) {
+        if (near.heights[seam + x] !== far.heights[x]) return layers;
+    }
+
+    const vertices = stride * (height + 1);
+    const cells = width * height;
+    const heights = new Float32Array(vertices).fill(near.heights[seam + 1]!);
+    const vertexFlags = new Uint16Array(vertices);
+    const cellFlags = new Uint16Array(cells).fill(0xffc1);
+    const cellTexLeft = new Uint32Array(cells).fill(TEX_HOLE);
+    const cellUv = new Uint16Array(cells * 8);
+    for (const source of [near, far]) {
+        const start = source.originZ - near.originZ;
+        for (let z = 0; z <= source.height; z++) {
+            for (let x = 0; x <= source.width; x++) {
+                const from = z * (source.width + 1) + x;
+                const to = (start + z) * stride + x;
+                if (vertexFlags[to] && !source.vertexFlags[from]) continue;
+                heights[to] = source.heights[from]!;
+                vertexFlags[to] = source.vertexFlags[from]!;
+            }
+        }
+        for (let z = 0; z < source.height; z++) {
+            for (let x = 0; x < source.width; x++) {
+                const from = z * source.width + x;
+                const to = (start + z) * width + x;
+                if (isHoleRef(source.cellTexLeft[from]!)) continue;
+                cellTexLeft[to] = source.cellTexLeft[from]!;
+                cellFlags[to] = source.cellFlags[from]!;
+                cellUv.set(source.cellUv.subarray(from * 8, from * 8 + 8), to * 8);
+            }
+        }
+    }
+
+    const remap = (visible: number[]) => [...new Set(visible.map((i) => (i === far.index ? near.index : i)))];
+    const joined: TerrainLayer = {
+        ...near,
+        height,
+        heights,
+        vertexFlags,
+        vertexMask: ps2VertexMask(width, height, cellTexLeft),
+        cellFlags,
+        cellTexLeft,
+        cellTexRight: cellTexLeft,
+        cellUv,
+        visible: remap([...near.visible, ...far.visible]),
+    };
+    const floors = layers.filter((L) => L.type === 0);
+    joined.heights = waterHoleHeights(joined, undefined, (x, z, y) => terrainGroundBelow(floors, x, z, y));
+    return layers.map((layer) => {
+        if (layer === near) return joined;
+        const next = layer === far ? inertWaterLayer(layer) : layer;
+        return next.visible.includes(far.index) ? { ...next, visible: remap(next.visible) } : next;
+    });
 }
 
 /** Surface of the water triangles of the other PC water layers at (x, z), the highest one; NaN when there is none. */

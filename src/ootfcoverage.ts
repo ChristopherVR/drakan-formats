@@ -81,7 +81,6 @@ export const REFERENCE_ENGINES: ReadonlyMap<number, string> = new Map([
     [69, 'poison gas effect'],
     [70, 'poison breath'],
     [85, 'lightning ball'],
-    [90, 'weapon fire effect'],
     [96, 'lightning crystal effect'],
     [106, 'projectile trail link'],
     [107, 'projectile trail'],

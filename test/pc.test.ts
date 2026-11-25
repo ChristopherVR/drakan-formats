@@ -22,6 +22,7 @@ import {
     cropWaterLayer,
     hasWaterTriangle,
     inertWaterLayer,
+    joinWartokBridgeWater,
     ps2BlobFor,
     readPs2Blob,
     waterHoleHeights,
@@ -40,6 +41,7 @@ import {
     writeSrsc,
     type LvlHeader,
     type PcFileSource,
+    type TerrainLayer,
 } from '../src/index.ts';
 
 class W {
@@ -780,6 +782,59 @@ describe('PC -> PS2 conversion', () => {
         expect([...L.cellFlags]).toEqual([0xc1, 0xc0]);
         expect([...L.vertexFlags]).toEqual([0, 0, 0, 0, 0, 0]);
         expect([...L.vertexMask]).toEqual([0, 0, 0, 0, 0, 0]);
+    });
+
+    it('joins the rope-bridge river without changing its painted cells or the layer indices', () => {
+        const water = (index: number, id: number, originZ: number, width: number, height: number): TerrainLayer => {
+            const vertices = (width + 1) * (height + 1);
+            const cells = width * height;
+            const texture = new Uint32Array(cells).fill(id);
+            return {
+                index,
+                id,
+                originZ,
+                width,
+                height,
+                originX: 84,
+                type: 2,
+                name: '',
+                worldHeight: 9000,
+                flags: 0,
+                lightDirection: 0,
+                lightAscension: 0,
+                lightColor: 0,
+                ambientColor: 0,
+                lightDropoff: 0,
+                visible: [index],
+                heights: new Float32Array(vertices).fill(10000),
+                vertexFlags: new Uint16Array(vertices).fill(65),
+                vertexMask: new Uint8Array(vertices),
+                cellFlags: new Uint16Array(cells).fill(1),
+                cellTexLeft: texture,
+                cellTexRight: texture,
+                cellUv: new Uint16Array(cells * 8).fill(id),
+                source: 'ps2',
+            };
+        };
+        const near = water(2, 316, 82, 5, 2);
+        const far = water(1, 315, 84, 3, 4);
+        const upstream = { ...water(0, 314, 88, 3, 1), visible: [0, 1, 2] };
+        const fixed = joinWartokBridgeWater([upstream, far, near]);
+        expect(fixed.map((layer) => layer.index)).toEqual([0, 1, 2]);
+        expect(fixed[0]!.visible).toEqual([0, 2]);
+        expect(fixed[1]!.type).toBe(0);
+        expect([...fixed[1]!.cellTexLeft]).toEqual(new Array(12).fill(TEX_HOLE));
+        const joined = fixed[2]!;
+        expect([joined.width, joined.height]).toEqual([5, 6]);
+        expect(joined.cellTexLeft.slice(5, 15)).toEqual(
+            Uint32Array.of(316, 316, 316, 316, 316, 315, 315, 315, TEX_HOLE, TEX_HOLE),
+        );
+        expect(joined.cellUv[10 * 8]).toBe(315);
+        expect(joined.heights.slice(12, 16)).toEqual(Float32Array.of(10000, 10000, 10000, 10000));
+        expect(joined.vertexMask[13]).toBe(15);
+        const differentHeights = { ...far, heights: new Float32Array(far.heights.length).fill(9000) };
+        const differentRiver = [upstream, differentHeights, near];
+        expect(joinWartokBridgeWater(differentRiver)).toBe(differentRiver);
     });
 
     it('writes terrain that the PS2 reader decodes (two layers)', async () => {
