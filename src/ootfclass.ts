@@ -357,23 +357,40 @@ function adjustClone(
     return { ...m, data };
 }
 
-/** Particle emitter engine classes whose clone keeps the template's emitter model (the PC model is not converted). */
+/**
+ * Particle emitter engine classes whose clone keeps the template's emitter model (the PC model is not converted). Weather
+ * (97) is not one of them: it is cloned model-less (`WEATHER_SNOW_TEXTURE`).
+ */
 const FX_OWN_MODEL_RFL: ReadonlySet<number> = new Set(
     (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.['OOTF_FX_PCMODEL'] === '1'
         ? []
-        : [43, 71, 97],
+        : [43, 71],
 );
 
 /** Engine id of the weather emitters (rain, snow). */
 export const WEATHER_RFL = 97;
 /**
- * Weather classes a clone must not take as its template. FX.ODB "Snow Object Old" (model 3684, used by no disc level) has the
- * closest defaults to the PC "Snow Object", but the engine draws its model, an ice crystal, at the emitter, which follows the
- * camera about 3000 units ahead: a crystal hung in front of Arokh's head in the Wartok Canyons snow (journal
- * 2026-11-27/wartok-waterfall-and-ice-dot.md). The snow of Ravenshold and the Tundra ("Snow Object 1." to "3.") shows none.
+ * The weather emitter (engine 0x10061) draws its class model at the emitter, which follows the camera about 3000 units ahead,
+ * and its particles as sprites of its "Particle Texture". The weather classes the disc levels place are model-less with a
+ * texture (Ravenshold's "Environmental Effect": no model, FX texture 5814; FX.ODB "Rain Object": no model, 5816). Only the
+ * unused FX.ODB "Snow Object Old" and "Snow Object 1." to "3." carry a model and no texture; a clone of those drew an ice
+ * crystal or a snowflake in front of Arokh's head in the Wartok Canyons snow and no snow fell (journal
+ * 2026-11-27/wartok-waterfall-and-ice-dot.md). A weather class is therefore cloned from a model-less template, and a snow
+ * class (no "Rain-style Particles") takes the disc's snowflake texture.
  */
-export const WEATHER_SKIP_TEMPLATES: ReadonlySet<string> = new Set(['snow object old']);
+export const WEATHER_SNOW_TEXTURE: { file: string; ref: number } = { file: 'FX.ODB', ref: 5814 };
 
+/** A weather clone's data with the snowflake texture for snow (see `WEATHER_SNOW_TEXTURE`); rain keeps the template's. */
+export function weatherTexture(tpl: Pick<OdbClass, 'fields'>, file: string, data: readonly number[]): number[] {
+    const out = [...data];
+    const idx = (name: string): number =>
+        (tpl.fields ?? []).findIndex((f) => f.name.trim().toLowerCase() === name.toLowerCase());
+    const tex = idx('Particle Texture');
+    const rain = idx('Rain-style Particles');
+    if (tex < 0 || (rain >= 0 && out[rain]) || file.toUpperCase() !== WEATHER_SNOW_TEXTURE.file) return out;
+    out[tex] = WEATHER_SNOW_TEXTURE.ref;
+    return out;
+}
 export const RETARGET_KINDS: ReadonlySet<ClassKind> = new Set(['logic', 'light', 'sound', 'waypoint', 'spawn']);
 
 /**
@@ -1265,7 +1282,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         }
         const kind = info?.kind;
         const modelStandIn = substituted && (MODEL_STANDINS.has(rfl) || modelFader);
-        // Particle emitters (43, 71, 97): the PC model is only an emitter box. The clone keeps the template's own emitter model.
+        // Particle emitters (43, 71): the PC model is only an emitter box. The clone keeps the template's own emitter model.
         const ownFxModel =
             !substituted &&
             FX_OWN_MODEL_RFL.has(rfl) &&
@@ -1281,6 +1298,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
             !sameNameSkillClone &&
             (!substituted || modelStandIn) &&
             !ownFxModel &&
+            rfl !== WEATHER_RFL &&
             !!kind &&
             !!opt.modelFor &&
             !!cls.model &&
@@ -1291,7 +1309,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         // Volcanic's launcher cloned from "Bridge Generator" kept that model and its arrow ended on its first step (issue 5).
         const modelless =
             !substituted &&
-            (!cls.model || breakaway) &&
+            (!cls.model || breakaway || rfl === WEATHER_RFL) &&
             (kind === 'mechanism' || kind === 'scenery' || kind === 'fx' || kind === 'spawn') &&
             cands.some((c) => !c.cls.model && !!c.odb.raw?.(c.id));
         if (
@@ -1376,10 +1394,6 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
             });
             if (plain.length) pool.splice(0, pool.length, ...plain);
         }
-        if (rfl === WEATHER_RFL) {
-            const quiet = pool.filter((c) => !WEATHER_SKIP_TEMPLATES.has(c.cls.name.trim().toLowerCase()));
-            if (quiet.length) pool.splice(0, pool.length, ...quiet);
-        }
         if (!pool.length) {
             unsupported.set(key, {
                 reason: 'no-raw-record',
@@ -1441,7 +1455,9 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         }
         const { c } = best!;
         const adj = modelFader ? MODEL_FADER_ADJUST : CLONE_ADJUST.get(rfl);
-        const m = adj ? adjustClone(cls, c.cls, best!.m, adj) : best!.m;
+        const adjusted = adj ? adjustClone(cls, c.cls, best!.m, adj) : best!.m;
+        const m =
+            rfl === WEATHER_RFL ? { ...adjusted, data: weatherTexture(c.cls, c.odb.file, adjusted.data) } : adjusted;
         usedTemplates.add(`${c.odb.file}|${c.id}`);
         if (opt.rewriteText && c.cls.fields) opt.rewriteText(c.odb.file, c.cls.fields, m.data);
         // Model-less scenery (Dragon Detector / Dragon Location Object ... markers) is inert whatever the template's fields are.

@@ -1,7 +1,13 @@
 // Ropes keep their own model; swapped weapons carry the disc weapon's child part. Synthetic classes; no game bytes.
 import { describe, expect, it } from 'vitest';
 import { joinClassRecord, splitClassRecord, type OdbClass } from '../src/index.ts';
-import { planClassMapping, type Ps2OdbIn } from '../src/ootfclass.ts';
+import {
+    WEATHER_SNOW_TEXTURE,
+    buildPlainClassRecord,
+    planClassMapping,
+    weatherTexture,
+    type Ps2OdbIn,
+} from '../src/ootfclass.ts';
 import { ROPE_RFL, ownModelClasses } from '../src/ootfownmodel.ts';
 import { classCompanionRef } from '../src/ootfps2model.ts';
 
@@ -129,15 +135,52 @@ describe('weapon child parts', () => {
     });
 });
 describe('weather templates', () => {
-    it('a snow emitter is not cloned from the disc class whose crystal model is drawn at the emitter', () => {
-        const pcSnow = cls(1, 'Snow Object', 97, 3684);
-        const old = cls(3044, 'Snow Object Old', 97, 3684); // the closest defaults (the same as the PC class)
-        const ravenshold = { ...cls(6219, 'Snow Object 1.', 97, 4283), data: [0x41200000] };
-        const options = { modelFor: () => ({ id: 20000, db: 0 }), modelOdbFile: 'FX.ODB' };
-        const plan = planClassMapping([{ db: 1, id: 1, cls: pcSnow }], [odb('FX.ODB', 4, [old, ravenshold])], options);
-        expect(plan.resolve(1, 1)?.cls.model).toEqual({ id: 4283, db: 0 });
-        // with only the old class there is nothing else to take
-        const only = planClassMapping([{ db: 1, id: 1, cls: pcSnow }], [odb('FX.ODB', 4, [old])], options);
-        expect(only.resolve(1, 1)?.cls.model).toEqual({ id: 3684, db: 0 });
+    const fields = [
+        { type: 7, name: 'Rain-style Particles' },
+        { type: 0xe, name: 'Particle Texture' },
+        { type: 2, name: 'Vertical Speed (wu/s)' },
+    ];
+    const weather = (id: number, name: string, model: number | null, data: number[]): OdbClass => ({
+        ...cls(id, name, 97, model),
+        fields,
+        data,
+    });
+    it('a weather emitter is cloned model-less, and snow takes the disc snowflake as its particle texture', () => {
+        // The emitter draws its class model at the emitter (ahead of the camera) and its particles from the texture. The
+        // disc's unused "Snow Object Old" has the closest defaults but a crystal model and no texture.
+        const pcSnow = weather(1, 'Snow Object', 3684, [0, 0, 0xc3e10000]);
+        const old = weather(3044, 'Snow Object Old', 3684, [0, 0, 0xc3e10000]);
+        const rain = weather(3167, 'Rain Object', null, [1, 5816, 0xc55ac000]);
+        const raw = new Map([
+            [3044, record(old, 0)],
+            [
+                3167,
+                buildPlainClassRecord({
+                    name: 'Rain Object',
+                    group: 5,
+                    rfl: 97,
+                    icon: 1,
+                    fieldCount: 3,
+                    data: rain.data!,
+                }),
+            ],
+        ]);
+        const fx: Ps2OdbIn = {
+            dbIndex: 4,
+            file: 'FX.ODB',
+            classes: new Map([old, rain].map((c) => [c.id, c])),
+            raw: (id) => raw.get(id),
+            group: () => 5,
+        };
+        const options = { modelFor: () => ({ id: 20000, db: 0 }), modelOdbFile: 'RESOURES.ODB' };
+        const snow = planClassMapping([{ db: 1, id: 1, cls: pcSnow }], [fx], options).resolve(1, 1)!.cls;
+        expect(snow.model).toBeNull();
+        expect(snow.data).toEqual([0, WEATHER_SNOW_TEXTURE.ref, 0xc3e10000]);
+        // rain keeps the template's texture
+        const pcRain = weather(2, 'Storm', 3684, [1, 0, 0xc55ac000]);
+        const storm = planClassMapping([{ db: 1, id: 2, cls: pcRain }], [fx], options).resolve(1, 2)!.cls;
+        expect(storm.model).toBeNull();
+        expect(storm.data?.[1]).toBe(5816);
+        expect(weatherTexture({ fields }, 'LEVEL4ON.ODB', [0, 136886, 0])).toEqual([0, 136886, 0]);
     });
 });
