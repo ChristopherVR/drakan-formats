@@ -15,6 +15,8 @@ const resources: Ps2OdbIn = {
     classes: new Map([
         [15570, generator(15570, '!! Fire Secondary Gen !!')],
         [16497, generator(16497, '!! Fire Ring Gen !!')],
+        [16501, generator(16501, "!! Rynn's Ice Ring Gen !!")],
+        [15580, generator(15580, '!! Frost Secondary Gen !!')],
     ]),
 };
 const sword = { rfl: 14, file: 'RESOURES.ODB' };
@@ -25,6 +27,29 @@ describe('OotF melee weapon special attack', () => {
             ref: 16497,
             generator: '!! Fire Ring Gen !!',
         });
+    });
+
+    it('gives a frost or ice ring effect the ice ring, never the fire ring', () => {
+        const frost = { rflClass: 90, name: 'FrostAxe 2ndary' };
+        expect(secondaryStandIn(sword, SECONDARY_FIELD, frost, [resources])).toEqual({
+            ref: 16501,
+            generator: "!! Rynn's Ice Ring Gen !!",
+        });
+        const noIceRing: Ps2OdbIn = {
+            ...resources,
+            classes: new Map([...resources.classes].filter(([id]) => id !== 16501)),
+        };
+        expect(secondaryStandIn(sword, SECONDARY_FIELD, frost, [noIceRing])?.generator).toBe(
+            '!! Frost Secondary Gen !!',
+        );
+        const fireOnly: Ps2OdbIn = {
+            ...resources,
+            classes: new Map([[16497, generator(16497, '!! Fire Ring Gen !!')]]),
+        };
+        expect(secondaryStandIn(sword, SECONDARY_FIELD, frost, [fireOnly])).toBeNull();
+        expect(
+            secondaryStandIn(sword, SECONDARY_FIELD, { rflClass: 90, name: 'FireAxe 2ndary' }, [resources])?.generator,
+        ).toBe('!! Fire Ring Gen !!');
     });
 
     it('keeps a PC special that already is a generator, or an unlisted engine', () => {

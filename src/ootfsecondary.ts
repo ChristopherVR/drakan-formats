@@ -17,8 +17,23 @@ export const GENERATOR_RFL = 63;
  * ring effect itself ("Fire Crystal FX", engine 90); spawned directly by the PS2 weapon, the ring runs out and burns
  * the ground but hurts nobody (journal 2026-11-27/ootf-flame-sword-special.md). "!! Fire Ring Gen !!" is the special
  * of Drakan 2's Flamestrike: it spawns "!! Rynn's Fire Ring !!", the same engine with the same damage, speed and life.
+ * A frost or ice effect (the multiplayer "FrostAxe 2ndary") takes the disc's ice ring instead, so a frost weapon never
+ * casts fire. The first row whose `element` matches the PC effect's name (null matches any) decides: its first generator
+ * the weapon's ODB holds, else the converted reference is kept.
  */
-export const SECONDARY_STAND_INS: ReadonlyMap<number, string> = new Map([[90, '!! Fire Ring Gen !!']]);
+export interface SecondaryStandIn {
+    readonly element: RegExp | null;
+    readonly generators: readonly string[];
+}
+export const SECONDARY_STAND_INS: ReadonlyMap<number, readonly SecondaryStandIn[]> = new Map([
+    [
+        90,
+        [
+            { element: /frost|ice/i, generators: ["!! Rynn's Ice Ring Gen !!", '!! Frost Secondary Gen !!'] },
+            { element: null, generators: ['!! Fire Ring Gen !!'] },
+        ],
+    ],
+]);
 
 /**
  * The PS2 reference a converted melee weapon's special attack takes when the PC one names an effect that is not a
@@ -30,16 +45,26 @@ export const SECONDARY_STAND_INS: ReadonlyMap<number, string> = new Map([[90, '!
 export function secondaryStandIn(
     target: Pick<Synthesized, 'rfl' | 'file'>,
     fieldName: string,
-    pcEffect: Pick<OdbClass, 'rflClass'> | undefined,
+    pcEffect: (Pick<OdbClass, 'rflClass'> & Partial<Pick<OdbClass, 'name'>>) | undefined,
     ps2Odbs: readonly Ps2OdbIn[],
 ): { ref: number; generator: string } | null {
     if (target.rfl !== MELEE_WEAPON_RFL || fieldName !== SECONDARY_FIELD) return null;
     const engine = pcEffect?.rflClass ?? -1;
     if (engine === GENERATOR_RFL) return null;
-    const generator = SECONDARY_STAND_INS.get(engine);
-    if (!generator) return null;
+    const rows = SECONDARY_STAND_INS.get(engine);
+    if (!rows) return null;
     const odb = ps2Odbs.find((o) => o.file.toUpperCase() === target.file.toUpperCase());
-    const native =
-        odb && [...odb.classes.entries()].find(([, c]) => c.name === generator && c.rflClass === GENERATOR_RFL);
-    return native ? { ref: native[0] >>> 0, generator } : null;
+    if (!odb) return null;
+    const name = pcEffect?.name ?? '';
+    for (const row of rows) {
+        if (row.element && !row.element.test(name)) continue;
+        for (const generator of row.generators) {
+            const native = [...odb.classes.entries()].find(
+                ([, c]) => c.name === generator && c.rflClass === GENERATOR_RFL,
+            );
+            if (native) return { ref: native[0] >>> 0, generator };
+        }
+        return null; // the first matching row decides: a frost effect never falls through to the fire ring
+    }
+    return null;
 }
