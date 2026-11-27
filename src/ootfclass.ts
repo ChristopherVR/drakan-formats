@@ -22,6 +22,7 @@ import {
     FIELD_LAYER,
     FIELD_MODEL,
     FIELD_STRING,
+    bitsFloat,
     decodeFieldValue,
     fieldBase,
     fieldIsArray,
@@ -625,6 +626,11 @@ function isValueField(type: number): boolean {
     );
 }
 
+/** Engine id of the Lightning Bolt (a generator's lightning, a breath, a weapon secondary). */
+export const LIGHTNING_RFL = 58;
+/** Shortest "Seconds Per Frame" of a converted lightning bolt: the value of nearly every disc bolt. */
+export const MIN_LIGHTNING_FRAME_SECONDS = 0.03;
+
 const sameType = (a: number, b: number): boolean =>
     fieldBase(a) === fieldBase(b) && fieldIsArray(a) === fieldIsArray(b);
 
@@ -763,13 +769,37 @@ export function mergeDefaults(
         if (value) valueFields++;
         const j = copyCrankMode && i === 0 ? 0 : byName.get(f.name);
         const t = j === undefined ? undefined : tf[j];
-        if (j === undefined || !t || !sameType(f.type, t.type)) {
+        // A PC whole number the PS2 keeps as a float under the same name (a lightning bolt's "Max Length (lu)"): same value.
+        const intToFloat =
+            !!t &&
+            fieldBase(f.type) === FIELD_INT &&
+            fieldBase(t.type) === FIELD_FLOAT &&
+            !fieldIsArray(f.type) &&
+            !fieldIsArray(t.type);
+        if (j === undefined || !t || (!sameType(f.type, t.type) && !intToFloat)) {
             skipped.push(f.name);
             return;
         }
         if (value) found++;
         const dword = pc.data?.[i];
         if (dword === undefined) return;
+        if (intToFloat) {
+            out[j] = floatBits(dword | 0);
+            copied.push(f.name);
+            return;
+        }
+        // A PC lightning bolt (engine 58) of a few frames of 0.001 s lives under one PS2 frame and is never drawn (the Wartok
+        // gas lightning: 3 frames, 3 ms). The disc's bolts use 0.03 s per frame; shorter ones take that.
+        if (
+            pc.rflClass === LIGHTNING_RFL &&
+            f.name.trim() === 'Seconds Per Frame' &&
+            fieldBase(f.type) === FIELD_FLOAT &&
+            bitsFloat(dword) < MIN_LIGHTNING_FRAME_SECONDS
+        ) {
+            out[j] = floatBits(MIN_LIGHTNING_FRAME_SECONDS);
+            copied.push(f.name);
+            return;
+        }
         if (isClassRef) {
             if (fieldIsArray(f.type)) {
                 if (!mapClassRef) {

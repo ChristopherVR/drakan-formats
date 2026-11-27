@@ -272,6 +272,13 @@ import { buildRig, invertMat12, localToWorld, mat12ToQuat, mulMat12 } from './sk
 import { bindBasis, convertPcAnimToPs2 } from './ootfcreature.ts';
 import { addBlowUpPropActors, addBlowUpProps, type BlowUpProp } from './ootfblowup.ts';
 import {
+    PICKUP_GENERATOR_PS2_PARAMS,
+    addPickupGenerators,
+    inertPowerUpRecord,
+    timerBlowUpToOn,
+    type PickupGenerator,
+} from './ootfgenerators.ts';
+import {
     dragonChannelMap,
     dragonPartners,
     dragonReadyClip,
@@ -1042,6 +1049,41 @@ export async function convertOotfLevels(
             used.set(`${pc.path}|${b.db}:${b.classId}`, { db: b.db, id: b.classId, cls: b.cls, pc });
             log(
                 `blow-up generator ${pc.path}: ${b.generator} shows its model through prop ${b.prop} ("${b.cls.name}")`,
+            );
+        }
+    }
+    // Generator logic the PS2 runs differently (ootfgenerators.ts): Timers that start generators with Blow Up send On, and
+    // hidden power-ups a Visibility Toggler shows are released by a generator on the same message.
+    const pickupGenerators = new Map<PcLevel, PickupGenerator[]>();
+    /** Their placed crystals' converted classes, made inert after the class plan (and silent after the class sounds). */
+    const inertPowerUps: ClassPlan['synthesized'][number][] = [];
+    for (const pc of pcs) {
+        const timers = timerBlowUpToOn(pc);
+        for (const t of timers.fixed)
+            log(
+                `generator start ${pc.path}: timer ${t.timer} sends On instead of Blow Up to ${t.generators.join(' ')}`,
+            );
+        for (const t of timers.mixed)
+            res.warnings.push(
+                `${pc.path}: timer ${t.timer} blows up generators ${t.generators.join(' ')} with other objects; the PS2 generators end without releasing anything`,
+            );
+        const gens = addPickupGenerators(pc, (x, z, y) => terrainGroundBelow(pc.terrain, x, z, y));
+        if (!gens.length) continue;
+        pickupGenerators.set(pc, gens);
+        for (const g of gens) {
+            const ow = owner(pc, g.db);
+            for (const [id, cls] of [
+                [g.classId, g.cls],
+                [g.shownId, g.shown],
+            ] as const) {
+                if (ow) {
+                    ownerOf.set(cls, ow);
+                    ownedClasses.set(ownedClassKey(ow, id), cls);
+                }
+                used.set(`${pc.path}|${g.db}:${id}`, { db: g.db, id, cls, pc });
+            }
+            log(
+                `pickup generator ${pc.path}: power-up ${g.powerUp} ("${g.shown.name}") released by generator ${g.generator} ("${g.cls.name}") on the message of ${g.triggers.join(' ')} (toggler ${g.toggler}); the placed one is inert, without a model, under the ground`,
             );
         }
     }
@@ -2080,6 +2122,26 @@ export async function convertOotfLevels(
                     },
                 ),
             );
+            // The placed crystals that a generator now releases (ootfgenerators.ts): their class record loses its model,
+            // breath and sound once the references are relocated.
+            for (const gens of pickupGenerators.values())
+                for (const g of gens) {
+                    const k = planKey.get(sig(g.inert));
+                    const s = k && plan.synthesized.find((x) => x.pcKeys.includes(`${k.db}:${k.id}`));
+                    const made = s && inertPowerUpRecord(s.record, s.cls.fields ?? []);
+                    if (!s || !made) {
+                        res.warnings.push(
+                            `pickup generator: class "${g.inert.name.trim()}" was not converted; it stays visible`,
+                        );
+                        continue;
+                    }
+                    s.record = made.record;
+                    s.cls = { ...s.cls, model: null, data: made.data };
+                    inertPowerUps.push(s);
+                    log(
+                        `pickup generator: class "${s.name}" (${s.file} ${s.classId}) is inert: no model, breath or sound`,
+                    );
+                }
             const bowAim = buildBowAimMetadata(plan, (key) => sourceByKey.get(key));
             if (bowAim.text) res.files['gameplay/bows.ini'] = strToU8(bowAim.text);
             res.warnings.push(...bowAim.warnings);
@@ -2946,6 +3008,13 @@ export async function convertOotfLevels(
             }
             if (voiceSwaps.length) writeSwaps();
         });
+    }
+    // The class sounds above give the inert crystals their PC pickup sound again: clear it.
+    for (const s of inertPowerUps) {
+        const made = inertPowerUpRecord(s.record, s.cls.fields ?? []);
+        if (!made) continue;
+        s.record = made.record;
+        s.cls = { ...s.cls, data: made.data };
     }
     const seqIds = new Map<string, number>();
     /** PC level path -> object id of the synthetic player its converted scenes hold (cinematic-only levels). */
@@ -4442,6 +4511,21 @@ export async function convertOotfLevels(
                     modelSwapsUsed.set(modelKey(c.name), { ...modelSwap.harmlessShow(c.name)!, ootf: c.name.trim() });
             }
             if (shown) log(`${title}: ${shown} unswitched fire emitter(s) shown with no damage`);
+        });
+        await stage(`pickup generators ${pc.path}`, async () => {
+            // The released power-up takes the placed one's links (a PS2-only generator field, ootfgenerators.ts).
+            const gens = new Set((pickupGenerators.get(pc) ?? []).map((g) => g.generator));
+            if (!gens.size) return;
+            const pcIdOf = new Map([...(parts.objectIdMap ?? new Map<number, number>())].map(([a, b]) => [b, a]));
+            for (const o of lvl.objects.objects) {
+                if (!gens.has(pcIdOf.get(o.id) ?? o.id)) continue;
+                const cls =
+                    classes.get(o.dbIndex)?.get(o.classId) ??
+                    plan?.synthesized.find((x) => x.dbIndex === o.dbIndex && x.classId === o.classId)?.cls;
+                for (const [name, value] of PICKUP_GENERATOR_PS2_PARAMS)
+                    if (!setNamedParam(lvl.objects, o, cls?.fields, name, value))
+                        res.warnings.push(`${pc.path}: pickup generator ${o.id} has no field "${name}"`);
+            }
         });
         // Last change of object flags: dynamic lights of a class with the "Light Source" cube are not drawn (ootfmarkers.ts).
         await stage(`markers ${pc.path}`, async () => {
