@@ -487,7 +487,7 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
     };
     const converted = pc.terrain.map((L) => convertLayer(L, pc, opt, report, water));
     const terrain = linkFarWater(
-        /(?:^| - )Wartok Canyons$/i.test(name) ? joinWartokBridgeWater(converted) : converted,
+        splitSteppedWater(/(?:^| - )Wartok Canyons$/i.test(name) ? joinWartokBridgeWater(converted) : converted),
         waterVisibleCells(),
     );
 
@@ -927,6 +927,87 @@ export function joinWartokBridgeWater(layers: TerrainLayer[]): TerrainLayer[] {
         if (layer === near) return joined;
         const next = layer === far ? inertWaterLayer(layer) : layer;
         return next.visible.includes(far.index) ? { ...next, visible: remap(next.visible) } : next;
+    });
+}
+
+/** Water cells whose surfaces differ by more than this are separate pools (`splitSteppedWater`). */
+export const WATER_STEP = 512;
+
+/**
+ * Stepped water split into one flat layer per pool. The PS2 water pass draws a whole water layer at one surface height: a PC
+ * layer that runs down a cascade (Wartok Canyons layer 437: pools at 65000, 49000 and 39000 below the waterfall models) drew
+ * every cell at its first pool's height, so the top pool hung as a sheet across the sky and the lower pools as slabs over the
+ * falls (journal 2026-11-27/wartok-waterfall-and-ice-dot.md). The disc's water layers are flat. Each group of water cells at one
+ * height (within `WATER_STEP`) becomes its own layer, cut to its cells; the largest group keeps the layer's index, id and lists,
+ * the others are appended with new ids and are linked wherever the layer is. Sloped cells between two pools (where the PC water
+ * runs down the fall, under the waterfall models) are left out. Layers with one pool are returned as they are.
+ */
+export function splitSteppedWater(layers: TerrainLayer[]): TerrainLayer[] {
+    const out = [...layers];
+    let nextId = layers.reduce((m, L) => Math.max(m, L.id), 0) + 1;
+    const added = new Map<number, number[]>();
+    for (const L of layers) {
+        if (L.type !== LAYER_TYPE_WATER) continue;
+        const sw = L.width + 1;
+        const level = new Float64Array(L.width * L.height).fill(NaN);
+        const pools: { h: number; cells: number[] }[] = [];
+        for (let c = 0; c < level.length; c++) {
+            if (isHoleRef(L.cellTexLeft[c]!) && isHoleRef(L.cellTexRight[c]!)) continue;
+            const x = c % L.width;
+            const z = (c - x) / L.width;
+            const v = z * sw + x;
+            const hs = [L.heights[v]!, L.heights[v + 1]!, L.heights[v + sw]!, L.heights[v + sw + 1]!];
+            const lo = Math.min(...hs);
+            const hi = Math.max(...hs);
+            if (hi - lo > WATER_STEP) continue; // part of a fall
+            let pool = pools.find((p) => Math.abs(p.h - hi) <= WATER_STEP);
+            if (!pool) pools.push((pool = { h: hi, cells: [] }));
+            pool.cells.push(c);
+            level[c] = hi;
+        }
+        if (pools.length < 2) continue;
+        pools.sort((a, b) => b.cells.length - a.cells.length);
+        const parts = pools.map((pool) => {
+            const keep = new Set(pool.cells);
+            const cellTexLeft = L.cellTexLeft.map((t, c) => (keep.has(c) ? t : TEX_HOLE));
+            const cellTexRight = L.cellTexRight.map((t, c) => (keep.has(c) ? t : TEX_HOLE));
+            const cellFlags = L.cellFlags.map((f, c) => (keep.has(c) ? f : (f & ~0xf0) | 0xc0));
+            const cut = cropWaterLayer({ ...L, cellTexLeft, cellTexRight, cellFlags });
+            // Vertices no cell of the pool uses lie at the pool's surface: the layer stays flat.
+            const used = new Uint8Array(cut.heights.length);
+            for (let c = 0; c < cut.width * cut.height; c++) {
+                if (isHoleRef(cut.cellTexLeft[c]!)) continue;
+                const x = c % cut.width;
+                const v = ((c - x) / cut.width) * (cut.width + 1) + x;
+                for (const u of [v, v + 1, v + cut.width + 1, v + cut.width + 2]) used[u] = 1;
+            }
+            const heights = cut.heights.map((y, v) => (used[v] ? y : pool.h));
+            return {
+                ...cut,
+                heights,
+                vertexMask: ps2VertexMask(cut.width, cut.height, cut.cellTexLeft),
+            };
+        });
+        out[L.index] = parts[0]!;
+        const extra: number[] = [];
+        for (const part of parts.slice(1)) {
+            const index = out.length;
+            out.push({ ...part, index, id: nextId++ });
+            extra.push(index);
+        }
+        added.set(L.index, extra);
+    }
+    if (!added.size) return layers;
+    // Every list that names a split layer names its new parts too; a new part lists itself and what its layer lists.
+    return out.map((L, i) => {
+        const more = L.visible.flatMap((v) => added.get(v) ?? []);
+        const source = [...added].find(([, extra]) => extra.includes(i))?.[0];
+        if (source !== undefined) {
+            const base = out[source]!.visible;
+            const all = [i, ...base, ...base.flatMap((v) => added.get(v) ?? [])];
+            return { ...L, visible: [...new Set(all)] };
+        }
+        return more.length ? { ...L, visible: [...new Set([...L.visible, ...more])] } : L;
     });
 }
 

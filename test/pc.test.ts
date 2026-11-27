@@ -23,6 +23,7 @@ import {
     hasWaterTriangle,
     inertWaterLayer,
     joinWartokBridgeWater,
+    splitSteppedWater,
     ps2BlobFor,
     readPs2Blob,
     waterHoleHeights,
@@ -835,6 +836,58 @@ describe('PC -> PS2 conversion', () => {
         const differentHeights = { ...far, heights: new Float32Array(far.heights.length).fill(9000) };
         const differentRiver = [upstream, differentHeights, near];
         expect(joinWartokBridgeWater(differentRiver)).toBe(differentRiver);
+    });
+
+    it('splits stepped water into one flat layer per pool and links the new pools', () => {
+        // A 6 x 1 cascade like Wartok layer 437: pool at 65000 (cell 0), fall (cell 1), pool at 49000 (cells 2, 3), fall
+        // (cell 4), pool at 39000 (cell 5).
+        const row = [65000, 65000, 49000, 49000, 49000, 39000, 39000];
+        const cascade: TerrainLayer = {
+            index: 1,
+            id: 20,
+            width: 6,
+            height: 1,
+            type: 2,
+            originX: 29,
+            originZ: 172,
+            worldHeight: 65000,
+            name: 'cascade',
+            flags: 0,
+            lightDirection: 0,
+            lightAscension: 0,
+            lightColor: 0,
+            ambientColor: 0,
+            lightDropoff: 0,
+            visible: [1, 0],
+            heights: Float32Array.from([...row, ...row]),
+            vertexFlags: new Uint16Array(14).fill(65),
+            vertexMask: new Uint8Array(14),
+            cellFlags: new Uint16Array(6).fill(1),
+            cellTexLeft: new Uint32Array(6).fill(7),
+            cellTexRight: new Uint32Array(6).fill(7),
+            cellUv: Uint16Array.from({ length: 48 }, (_, i) => i),
+            source: 'ps2',
+        };
+        const floor: TerrainLayer = { ...cascade, index: 0, id: 30, type: 0, name: 'floor', visible: [0, 1] };
+        const out = splitSteppedWater([floor, cascade]);
+        expect(out.map((L) => L.index)).toEqual([0, 1, 2, 3]);
+        const flat = (L: TerrainLayer): number[] => [...new Set(L.heights)];
+        // the largest pool keeps the layer's index, id and list
+        expect([out[1]!.originX, out[1]!.width, out[1]!.id]).toEqual([31, 2, 20]);
+        expect(flat(out[1]!)).toEqual([49000]);
+        expect([out[2]!.originX, out[2]!.width, out[2]!.id, ...flat(out[2]!)]).toEqual([29, 1, 31, 65000]);
+        expect([out[3]!.originX, out[3]!.width, out[3]!.id, ...flat(out[3]!)]).toEqual([34, 1, 32, 39000]);
+        expect([...out[3]!.cellUv.slice(0, 8)]).toEqual([40, 41, 42, 43, 44, 45, 46, 47]);
+        // every list that names the cascade names its pools; a pool lists itself first
+        expect(out[0]!.visible).toEqual([0, 1, 2, 3]);
+        expect(out[1]!.visible).toEqual([1, 0, 2, 3]);
+        expect(out[2]!.visible).toEqual([2, 1, 0, 3]);
+        // water at one height (small shore differences included) is left as it is
+        const pond = [
+            floor,
+            { ...cascade, heights: new Float32Array(14).fill(19000).map((h, i) => (i === 3 ? 19004 : h)) },
+        ];
+        expect(splitSteppedWater(pond)).toBe(pond);
     });
 
     it('writes terrain that the PS2 reader decodes (two layers)', async () => {

@@ -364,6 +364,16 @@ const FX_OWN_MODEL_RFL: ReadonlySet<number> = new Set(
         : [43, 71, 97],
 );
 
+/** Engine id of the weather emitters (rain, snow). */
+export const WEATHER_RFL = 97;
+/**
+ * Weather classes a clone must not take as its template. FX.ODB "Snow Object Old" (model 3684, used by no disc level) has the
+ * closest defaults to the PC "Snow Object", but the engine draws its model, an ice crystal, at the emitter, which follows the
+ * camera about 3000 units ahead: a crystal hung in front of Arokh's head in the Wartok Canyons snow (journal
+ * 2026-11-27/wartok-waterfall-and-ice-dot.md). The snow of Ravenshold and the Tundra ("Snow Object 1." to "3.") shows none.
+ */
+export const WEATHER_SKIP_TEMPLATES: ReadonlySet<string> = new Set(['snow object old']);
+
 export const RETARGET_KINDS: ReadonlySet<ClassKind> = new Set(['logic', 'light', 'sound', 'waypoint', 'spawn']);
 
 /**
@@ -1365,6 +1375,10 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
                 return body.length < 10 || [0, 1, 33].includes(view(body).getUint32(6, true));
             });
             if (plain.length) pool.splice(0, pool.length, ...plain);
+        }
+        if (rfl === WEATHER_RFL) {
+            const quiet = pool.filter((c) => !WEATHER_SKIP_TEMPLATES.has(c.cls.name.trim().toLowerCase()));
+            if (quiet.length) pool.splice(0, pool.length, ...quiet);
         }
         if (!pool.length) {
             unsupported.set(key, {

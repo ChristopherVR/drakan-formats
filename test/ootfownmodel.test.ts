@@ -128,3 +128,16 @@ describe('weapon child parts', () => {
         expect(companionOf(none.record)).toBe(0);
     });
 });
+describe('weather templates', () => {
+    it('a snow emitter is not cloned from the disc class whose crystal model is drawn at the emitter', () => {
+        const pcSnow = cls(1, 'Snow Object', 97, 3684);
+        const old = cls(3044, 'Snow Object Old', 97, 3684); // the closest defaults (the same as the PC class)
+        const ravenshold = { ...cls(6219, 'Snow Object 1.', 97, 4283), data: [0x41200000] };
+        const options = { modelFor: () => ({ id: 20000, db: 0 }), modelOdbFile: 'FX.ODB' };
+        const plan = planClassMapping([{ db: 1, id: 1, cls: pcSnow }], [odb('FX.ODB', 4, [old, ravenshold])], options);
+        expect(plan.resolve(1, 1)?.cls.model).toEqual({ id: 4283, db: 0 });
+        // with only the old class there is nothing else to take
+        const only = planClassMapping([{ db: 1, id: 1, cls: pcSnow }], [odb('FX.ODB', 4, [old])], options);
+        expect(only.resolve(1, 1)?.cls.model).toEqual({ id: 3684, db: 0 });
+    });
+});
