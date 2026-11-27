@@ -66,6 +66,17 @@ export function relocateClassDefaultReferences(
         sourceKey: string,
         ref: number,
     ) => { ref: number; note: string } | null,
+    /**
+     * For a resolved reference: a native reference that replaces it because the PS2 engine cannot use the converted
+     * one there (a melee weapon's special attack must name a generator, `secondaryStandIn`), with the note to report;
+     * null keeps the converted reference.
+     */
+    replace?: (
+        target: ClassPlan['synthesized'][number],
+        fieldName: string,
+        sourceKey: string,
+        ref: number,
+    ) => { ref: number; note: string } | null,
 ): string[] {
     const warnings: string[] = [];
     const families = new Map<string, { refs: number; classes: Set<string> }>();
@@ -90,7 +101,12 @@ export function relocateClassDefaultReferences(
             const mapped: number[] = [];
             for (const ref of refs) {
                 const target = ref === 0 ? 0 : map(sourceKey, ref, s.file);
-                const stood = target === null ? (standIn?.(s, f.name, sourceKey, ref) ?? null) : null;
+                const stood =
+                    target === null
+                        ? (standIn?.(s, f.name, sourceKey, ref) ?? null)
+                        : target
+                          ? (replace?.(s, f.name, sourceKey, ref) ?? null)
+                          : null;
                 if (stood) {
                     warnings.push(`class ${s.name}: ${f.name}: ${stood.note}`);
                     mapped.push(stood.ref >>> 0);

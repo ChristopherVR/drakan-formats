@@ -1,6 +1,7 @@
 import { bridgeMesh } from './ootfbridgemodel.ts';
 import { composeBody } from './ootfpropcompose.ts';
 import { DRAGON_POWERUP_RFL, breathStandIn, isArenaPowerUp } from './ootfbreath.ts';
+import { secondaryStandIn } from './ootfsecondary.ts';
 import { buildBowAimMetadata } from './ootfbowaim.ts';
 import { buildCrystalMetadata } from './ootfcrystal.ts';
 import { requireGenericPropDrawLists, requireRigidWeaponDrawLists } from './ootfpropdraw.ts';
@@ -2060,6 +2061,20 @@ export async function convertOotfLevels(
                             ? {
                                   ref: hit.ref,
                                   note: `PC breath "${pc?.name.trim()}" has no PS2 class; the ${fieldName} of Drakan 2's "${hit.powerUp}" stands in`,
+                              }
+                            : null;
+                    },
+                    (target, fieldName, key, ref) => {
+                        // A melee weapon's special attack must name a generator; a PC ring effect takes Drakan 2's.
+                        const source = sourceByKey.get(key);
+                        const ow = source && ownerOf.get(source);
+                        const container = ow && builder.resolveContainer(ow, ref >>> 16);
+                        const pc = container ? ownedClasses.get(ownedClassKey(container, ref & 0xffff)) : undefined;
+                        const hit = secondaryStandIn(target, fieldName, pc, ps2Odbs);
+                        return hit
+                            ? {
+                                  ref: hit.ref,
+                                  note: `PC special attack "${pc?.name.trim()}" is not a generator (the PS2 weapon spawns it without its wielder, so it hurts nobody); Drakan 2's "${hit.generator}" stands in`,
                               }
                             : null;
                     },
