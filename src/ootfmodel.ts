@@ -62,6 +62,12 @@ export interface NeutralModel {
     normalW?: Uint8Array;
     /** Complete PS2 0x0207 body (8 prefix bytes + bounding data), or null to synthesise from the vertices. */
     bounds: Uint8Array | null;
+    /**
+     * The u16 between the 0x0204 polygon table and its UVs, present when the table ends at 2 mod 4 (0 on 525 and the
+     * polygon count on 233 of the 777 PAL disc models that have it). The engine draws a sprite card (the model of a sprite
+     * animation, engine 1) only when it is not 0 (journal 2026-11-28/gas-breath-visuals.md). Absent = 0.
+     */
+    polygonTail?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------- PS2 side
@@ -101,7 +107,11 @@ export async function readPs2Neutral(mod: SrscReader, id: number): Promise<Neutr
         o += 6 + vc * 2;
         corners += vc;
     }
-    if (o % 4 === 2) o += 2;
+    let polygonTail = 0;
+    if (o % 4 === 2) {
+        polygonTail = pdv.getUint16(o, true);
+        o += 2;
+    }
     if (o + corners * 8 !== pr.length) throw new ModelError(`model ${id}: 0x0204 size mismatch`);
     const polygons: NeutralPoly[] = [];
     let c = 0;
@@ -119,6 +129,7 @@ export async function readPs2Neutral(mod: SrscReader, id: number): Promise<Neutr
     return {
         reserved,
         normalW,
+        ...(polygonTail ? { polygonTail } : {}),
         name: info.name,
         shading: info.shading,
         distance: info.distance,
@@ -177,7 +188,7 @@ export function writePs2Vertices(m: NeutralModel): Uint8Array {
     return out;
 }
 
-/** PS2 0x0204 body: index-only polygons, `u16 0` pad when they end at 2 mod 4, then the UV block. */
+/** PS2 0x0204 body: index-only polygons, the u16 `polygonTail` when they end at 2 mod 4, then the UV block. */
 export function writePs2Polygons(m: NeutralModel): Uint8Array {
     let head = 2;
     let corners = 0;
@@ -189,6 +200,7 @@ export function writePs2Polygons(m: NeutralModel): Uint8Array {
     const out = new Uint8Array(uvAt + corners * 8);
     const dv = view(out);
     dv.setUint16(0, m.polygons.length, true);
+    if (uvAt !== head) dv.setUint16(head, m.polygonTail ?? 0, true);
     let o = 2;
     let c = 0;
     for (const p of m.polygons) {
@@ -356,8 +368,9 @@ export function rebuildObbHierarchy(
  * -Z, triangles (1,3,2) and (1,2,0), and an OBB hierarchy without polygon lists. The converted card kept the PC layout (the
  * disc explosion's, normals +Z, a sphere tail) and the PS2 engine drew no smoke puff from it: the Order of the Flame poison
  * breath left no trail (journal 2026-11-28/gas-breath-visuals.md). Each corner keeps the PC texture coordinates of the PC
- * vertex at that corner, the texture list (animation frames) and the shading word stay. Null when the model is not such a
- * card.
+ * vertex at that corner, the texture list (animation frames) and the shading word stay. The u16 after the polygon table
+ * holds the polygon count as on the disc card: with 0 there the engine drew nothing of it either. Null when the model is
+ * not such a card.
  */
 export function discSpriteCard(m: NeutralModel): NeutralModel | null {
     const p = m.positions;
@@ -406,6 +419,7 @@ export function discSpriteCard(m: NeutralModel): NeutralModel | null {
         normals: Int8Array.from(corners.flatMap(() => [0, 0, -127])),
         normalW: undefined,
         polygons: [tri([1, 3, 2]), tri([1, 2, 0])],
+        polygonTail: 2,
         bounds,
     };
 }

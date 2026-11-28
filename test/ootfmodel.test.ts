@@ -15,6 +15,7 @@ import {
     parseObbHierarchy,
     rebuildObbHierarchy,
     writePs2ModelRecords,
+    writePs2Polygons,
     type NeutralModel,
 } from '../src/ootfmodel.ts';
 
@@ -453,6 +454,9 @@ describe('discSpriteCard', () => {
         expect(out.bounds).toHaveLength(96);
         expect(dv.getFloat32(24, true)).toBeCloseTo(-s);
         expect(dv.getUint32(72, true)).toBe(1);
+        // the u16 between the polygon table (2 + 2 x 12 bytes) and the UVs holds the polygon count, as on the disc card
+        const polys = writePs2Polygons(out);
+        expect(new DataView(polys.buffer).getUint16(26, true)).toBe(2);
     });
 
     it('leaves anything but a flat four-corner card alone', () => {
