@@ -115,6 +115,10 @@ const ENGINE_LIST: readonly [number, string, ClassKind][] = [
     [65, 'Ambient Creature (birds, bats, fish)', 'creature'],
     [66, 'Tuiri', 'creature'],
     [68, 'Knight', 'creature'],
+    // Bouncing Projectile: the PC "Alt Poison Breath" (Arokh's secondary poison gas) and the disc's "!! Spike !!" share
+    // the Weapon Projectile fields plus Max Bounces / Bounce Sound. Unlisted, the PC class was left out and the converted
+    // poison power-up had no Alt. Weapon: right click did nothing with the poison chosen.
+    [70, 'Bouncing Projectile', 'weapon'],
     [71, 'Power FX (particles)', 'fx'],
     [72, 'Null Marker / Attractor', 'waypoint'],
     [73, 'Rope / Cable', 'mechanism'],

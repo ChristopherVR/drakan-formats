@@ -754,6 +754,46 @@ describe('ootfclass', () => {
         expect(s.cls.data).toEqual([1, 20]);
     });
 
+    it('clones the PC Alt Poison Breath from the disc bouncing projectile (70) with the PC values', () => {
+        const spikeFields: [number, string][] = [
+            [T_ENUM, 'Auto Fire'],
+            [T_FLOAT, 'Reloading Time (sec)'],
+            [T_FLOAT, 'Life Time (sec)'],
+            [T_ENUM, 'Destroy Upon First Impact?'],
+            [T_INT, 'Max Bounces'],
+        ];
+        const o = odb();
+        const spike = cls(50, '!! Spike !!', 70, spikeFields, [1, f32(0.75), f32(12), 0, 2]);
+        o.classes.set(50, spike);
+        const raw = o.raw;
+        const rec = buildPlainClassRecord({
+            name: spike.name,
+            group: 5,
+            rfl: 70,
+            icon: 1,
+            fieldCount: 5,
+            data: spike.data!,
+        });
+        o.raw = (id) => (id === 50 ? rec : raw?.(id));
+        const altFields: [number, string][] = [
+            [T_ENUM, 'Auto Fire'],
+            [T_FLOAT, 'Reloading Time (sec)'],
+            [T_FLOAT, 'Life Time (sec)'],
+            [T_INT, 'Max Bounces'],
+        ];
+        const pc = [{ db: 1, id: 3291, cls: cls(3291, 'Alt Poison Breath', 70, altFields, [0, f32(0.5), f32(10), 5]) }];
+        // (the pipeline converts the PC poison ball as its model; here the template's model block is borrowed)
+        const plan = planClassMapping(pc, [o], {
+            substituteEngineId: PS2_SUBSTITUTES,
+            borrowModelKinds: new Set(['weapon']),
+        });
+        expect(plan.unsupported.size).toBe(0);
+        const s = plan.synthesized[0]!;
+        expect(s.template.name).toBe('!! Spike !!');
+        expect(s.cls.rflClass).toBe(70);
+        expect(s.cls.data).toEqual([0, f32(0.5), f32(10), 0, 5]);
+    });
+
     it('turns a PC model fader into a Ground Object with its model; a model-less fader stays a screen fader', () => {
         const faderFields: [number, string][] = [
             [T_FLOAT, 'Fade In Time (s)'],
