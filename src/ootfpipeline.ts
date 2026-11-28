@@ -231,6 +231,7 @@ import {
     type Ps2ModelSubstitution,
 } from './ootfps2model.ts';
 import { readPs2Neutral, type PcModel } from './ootfmodel.ts';
+import { heldItemDisplayList } from './ootfdisplaylist.ts';
 import { TXD_ENTRY_TYPE } from './txd.ts';
 import type { DiscModelSource } from './ootfassets.ts';
 import { ownModelClasses } from './ootfownmodel.ts';
@@ -1333,6 +1334,8 @@ export async function convertOotfLevels(
     const modelSwap = planPs2Models(opt.ps2Models);
     const modelSwapsUsed = new Map<string, { ootf: string; ps2: string; label: string; category: string }>();
     const ps2WeaponModels = new Map<string, number>();
+    /** Host models that converted weapon classes show (their disc model ids). */
+    const nativeWeaponModels = new Set<number>();
     // A disc weapon is its handle model plus the child part its class record names (`classCompanionRef`), by disc class name.
     const ps2WeaponCompanions = new Map<string, number>();
     /** Swapped PC weapon class name -> the child part reference of the disc weapon whose model it shows. */
@@ -1585,6 +1588,7 @@ export async function convertOotfLevels(
                         `drakan 2 model for ${u.cls.name.trim()} not used: no ${swap.ps2} in ${hostStem}`,
                     );
                 if (swap && native !== undefined && (await builder.useNativeModel(ow, m.db, m.id, native))) {
+                    nativeWeaponModels.add(native);
                     modelSwapsUsed.set(modelKey(u.cls.name), { ...swap, ootf: u.cls.name.trim() });
                     const part = ps2WeaponCompanions.get(modelKey(swap.ps2));
                     if (part) weaponCompanions.set(modelKey(u.cls.name), part);
@@ -5146,6 +5150,24 @@ export async function convertOotfLevels(
                     );
                 }
                 modEntries.push({ type: e.type, id: e.id, sub: e.sub, data });
+            }
+            // A held disc weapon is in Rynn's shadow only when it has a strip display list (heldItemDisplayList).
+            for (const id of [...nativeWeaponModels].sort((a, b) => a - b)) {
+                const name = mod.find(0x0200, id);
+                const skin = mod.find(0x0208, id);
+                if (!name || !skin || mod.find(0x0211, id)) continue;
+                let list: Uint8Array | null = null;
+                let why = 'does not fit one vertex window';
+                try {
+                    const model = await readPs2Neutral(mod, id);
+                    if (model) list = heldItemDisplayList(model, parseSkeleton(await mod.readRaw(skin), 'ps2'));
+                } catch (e) {
+                    why = e instanceof Error ? e.message : String(e);
+                }
+                if (list) {
+                    modEntries.push({ type: 0x0211, id, sub: name.sub, data: list });
+                    log(`held weapon model ${id}: strip display list added for the character shadow`);
+                } else res.warnings.push(`held weapon model ${id}: no strip display list, no shadow (${why})`);
             }
             res.files[`${dir}/${hostStem}.MOD`] = writePs2Srsc([...modEntries, ...add.models]);
             const txd = ps2.hostTxd!;

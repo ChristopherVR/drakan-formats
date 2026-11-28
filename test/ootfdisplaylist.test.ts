@@ -5,6 +5,7 @@ import {
     decodeDisplayList,
     DisplayListError,
     expandTriangles,
+    heldItemDisplayList,
     remapSkeletonVertices,
     withDisplayList,
 } from '../src/ootfdisplaylist.ts';
@@ -418,5 +419,37 @@ describe('0x0211 encoder', () => {
         expect(w.model.polygons).toEqual(g.polygons);
         expect(w.model.normalW![0]).toBe(0x7f);
         expect(w.model.normalW![nv]).toBe(0);
+    });
+});
+
+describe('heldItemDisplayList', () => {
+    // A bow-sized skinned item: 11 x 11 = 121 vertices, nine joints in bands, every vertex weighted once.
+    const bow = model([grid(10)]);
+    const joints = (count: number): Pick<Skeleton, 'joints'> => ({
+        joints: Array.from({ length: count }, (_, j) => ({
+            xform: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+            mesh: 0,
+            firstChild: -1,
+            nextSibling: -1,
+            weights: [
+                Array.from({ length: 121 }, (_, v) => v)
+                    .filter((v) => v % count === j)
+                    .map((vertex) => ({ vertex, weight: 1 })),
+            ],
+        })) as Skeleton['joints'],
+    });
+
+    it('names the model vertices in place, one group, every triangle', () => {
+        const list = heldItemDisplayList(bow, joints(9))!;
+        expect(list).not.toBeNull();
+        const d = decodeDisplayList(list);
+        expect(d.groups).toEqual([{ count: 121, start: 0 }]);
+        const got = new Set(expandTriangles(d).map((t) => key(t.texture, t.vertices)));
+        expect(got).toEqual(new Set(triangleSet(bow.polygons).keys()));
+    });
+
+    it('refuses a model that would need its vertices regrouped', () => {
+        expect(heldItemDisplayList(bow, joints(20))).toBeNull(); // more joints than one group holds
+        expect(heldItemDisplayList(model([grid(16)]), joints(9))).toBeNull(); // 289 vertices, past one window
     });
 });

@@ -701,3 +701,36 @@ export function remapSkeletonVertices(s: Skeleton, source: Int32Array, polygonCo
         ),
     };
 }
+
+/**
+ * A strip display list for a disc skinned model that ships without one (record 0x0211), when the model fits one vertex window
+ * in its own vertex order: the list then names the model's 0x0203 vertices as they are, so its vertex, polygon and skeleton
+ * records stay byte for byte. Null when the model needs a different vertex layout (more than one group).
+ *
+ * Why: the character shadow (PAL `0x1ab890` -> `0x1ab530`) draws a held item only from its 0x0211 list. Disc models such as
+ * LongBow_Wooden (Order of the Flame's long, heavy and speed bows) have a skeleton but no list, so the bow is missing from
+ * Rynn's shadow (journal 2026-11-28/bow-shadow.md).
+ */
+export function heldItemDisplayList(
+    model: Pick<NeutralModel, 'positions' | 'polygons'>,
+    skeleton: Pick<Skeleton, 'joints'>,
+): Uint8Array | null {
+    const nv = model.positions.length / 3;
+    const jointsOf = new Map<number, number[]>();
+    skeleton.joints.forEach((j, joint) =>
+        (j.weights[0] ?? []).forEach((w) => {
+            const list = jointsOf.get(w.vertex);
+            if (list) list.push(joint);
+            else jointsOf.set(w.vertex, [joint]);
+        }),
+    );
+    let layout: DisplayListLayout;
+    try {
+        layout = buildDisplayList(model, { vertexJoints: (v) => jointsOf.get(v) ?? [] });
+    } catch (e) {
+        if (e instanceof DisplayListError) return null;
+        throw e;
+    }
+    const identity = layout.source.every((s, i) => (i < nv ? s === i : s < 0));
+    return layout.groups === 1 && identity ? layout.record : null;
+}
