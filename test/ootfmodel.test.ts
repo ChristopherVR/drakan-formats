@@ -4,6 +4,7 @@ import { SrscReader, parseModel } from '../src/index.ts';
 import { writePs2Srsc } from '../src/ootfcontainer.ts';
 import {
     buildPs2Mod,
+    discSpriteCard,
     computeNormals,
     listPcModelIds,
     parsePcModel,
@@ -14,6 +15,7 @@ import {
     parseObbHierarchy,
     rebuildObbHierarchy,
     writePs2ModelRecords,
+    type NeutralModel,
 } from '../src/ootfmodel.ts';
 
 class W {
@@ -410,5 +412,52 @@ describe('OBB collision hierarchy kept for rebuilt polygons', () => {
     it('leaves a model without an OBB hierarchy to the caller', () => {
         expect(rebuildObbHierarchy(record([[], []]), positions, polygons)).toBeNull();
         expect(rebuildObbHierarchy(synthesizeBounds(positions, 0).slice(0, 70), positions, polygons)).toBeNull();
+    });
+});
+
+describe('discSpriteCard', () => {
+    // the PC layout of a converted sprite card: corners (+,+) (-,+) (-,-) (+,-), normals +Z, triangles (1,0,3) (1,3,2)
+    const s = 0.0636;
+    const card: NeutralModel = {
+        name: 'card',
+        shading: 0,
+        distance: null,
+        textures: [
+            { id: 10, db: 0 },
+            { id: 11, db: 0 },
+        ],
+        positions: Float32Array.from([s, s, 0, -s, s, 0, -s, -s, 0, s, -s, 0]),
+        normals: Int8Array.from([0, 0, 127, 0, 0, 127, 0, 0, 127, 0, 0, 127]),
+        polygons: [
+            { flags: 2, texture: 0, indices: [1, 0, 3], uvs: [0, 1, 1, 1, 1, 0] },
+            { flags: 2, texture: 0, indices: [1, 3, 2], uvs: [0, 1, 1, 0, 0, 0] },
+        ],
+        bounds: null,
+    };
+
+    it('lays the card out as the disc smoke sprites, keeping each corner texture coordinate', () => {
+        const out = discSpriteCard(card)!;
+        expect([...out.positions].map((v) => Math.round(v * 1e4) / 1e4)).toEqual(
+            [-s, -s, 0, s, -s, 0, -s, s, 0, s, s, 0].map((v) => Math.round(v * 1e4) / 1e4),
+        );
+        expect([...out.normals]).toEqual([0, 0, -127, 0, 0, -127, 0, 0, -127, 0, 0, -127]);
+        expect(out.polygons.map((p) => p.indices)).toEqual([
+            [1, 3, 2],
+            [1, 2, 0],
+        ]);
+        // corner (-,-) had uv (0,0), (+,-) (1,0), (-,+) (0,1), (+,+) (1,1)
+        expect(out.polygons[0]!.uvs).toEqual([1, 0, 1, 1, 0, 1]);
+        expect(out.polygons[1]!.uvs).toEqual([1, 0, 0, 1, 0, 0]);
+        expect(out.textures).toHaveLength(2);
+        const dv = new DataView(out.bounds!.buffer);
+        expect(out.bounds).toHaveLength(96);
+        expect(dv.getFloat32(24, true)).toBeCloseTo(-s);
+        expect(dv.getUint32(72, true)).toBe(1);
+    });
+
+    it('leaves anything but a flat four-corner card alone', () => {
+        const bent = { ...card, positions: Float32Array.from([s, s, 0.1, -s, s, 0, -s, -s, 0, s, -s, 0]) };
+        expect(discSpriteCard(bent)).toBeNull();
+        expect(discSpriteCard({ ...card, positions: card.positions.slice(0, 9) })).toBeNull();
     });
 });

@@ -733,6 +733,8 @@ const hex4 = (n: number): string => n.toString(16).padStart(4, '0');
 
 /** Engine id of the PS2 particle effect (fire, sparks: "Flaming BoltFire Effect" and the torch fires). */
 const PARTICLE_EFFECT_RFL = 67;
+/** Sprite animation (a textured card that grows, fades and may animate its frames): smoke, puffs and explosions. */
+const SPRITE_ANIMATION_RFL = 1;
 /** The fields an inert twin of a particle effect sets to 0: nothing is drawn or heard. */
 const INERT_EFFECT_FIELDS = [
     'Flame Particle Texture',
@@ -1589,7 +1591,9 @@ export async function convertOotfLevels(
                     continue;
                 }
                 // Native generic props need the strip draw representation even when their model is rigid.
-                await builder.addModelRef(ow, m.db, m.id, u.cls.rflClass === 17);
+                const modelId = await builder.addModelRef(ow, m.db, m.id, u.cls.rflClass === 17);
+                // A sprite animation's card is drawn by the PS2 only in the layout of the disc's smoke sprites.
+                if (u.cls.rflClass === SPRITE_ANIMATION_RFL && modelId !== null) builder.discSpriteLayout(modelId);
                 // A Morph Plug (99) shows the models of its "Morphing Models" in turn: convert all of them (`mapModelFor`),
                 // drawn like the disc's morph frames (display list) and with one collision shape each (`singleShapeBounds`).
                 if (u.cls.rflClass === 99)

@@ -351,6 +351,66 @@ export function rebuildObbHierarchy(
 }
 
 /**
+ * A PC sprite card (one flat quad in the model's XY plane, the model of a sprite animation, engine 1) laid out as the disc's
+ * smoke sprites are (`sonicripple`, RESOURES 5993, the Sonic breath's smoke): corners (-x,-y) (x,-y) (-x,y) (x,y), normals
+ * -Z, triangles (1,3,2) and (1,2,0), and an OBB hierarchy without polygon lists. The converted card kept the PC layout (the
+ * disc explosion's, normals +Z, a sphere tail) and the PS2 engine drew no smoke puff from it: the Order of the Flame poison
+ * breath left no trail (journal 2026-11-28/gas-breath-visuals.md). Each corner keeps the PC texture coordinates of the PC
+ * vertex at that corner, the texture list (animation frames) and the shading word stay. Null when the model is not such a
+ * card.
+ */
+export function discSpriteCard(m: NeutralModel): NeutralModel | null {
+    const p = m.positions;
+    const n = p.length / 3;
+    if (n !== 4 || m.polygons.length < 1 || m.polygons.length > 2) return null;
+    let hx = 0;
+    let hy = 0;
+    for (let i = 0; i < n; i++) {
+        if (Math.abs(p[i * 3 + 2]!) > 1e-6) return null;
+        hx = Math.max(hx, Math.abs(p[i * 3]!));
+        hy = Math.max(hy, Math.abs(p[i * 3 + 1]!));
+    }
+    if (!(hx > 0 && hy > 0)) return null;
+    const corners: [number, number][] = [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+    ];
+    // texture coordinates of each source vertex, from the polygons that use it
+    const uvOf = new Map<number, [number, number]>();
+    for (const poly of m.polygons)
+        poly.indices.forEach((v, k) => uvOf.set(v, [poly.uvs[k * 2]!, poly.uvs[k * 2 + 1]!]));
+    const uv = corners.map(([sx, sy]) => {
+        for (let i = 0; i < n; i++)
+            if (Math.sign(p[i * 3]!) === sx && Math.sign(p[i * 3 + 1]!) === sy) return uvOf.get(i);
+        return undefined;
+    });
+    if (uv.some((u) => !u)) return null;
+    const texture = m.polygons[0]!.texture;
+    const tri = (idx: number[]): NeutralPoly => ({
+        flags: 2,
+        texture,
+        indices: idx,
+        uvs: idx.flatMap((i) => uv[i]!),
+    });
+    const bounds = new Uint8Array(96);
+    const dv = view(bounds);
+    const put = (o: number, ...v: number[]): void => v.forEach((x, k) => dv.setFloat32(o + k * 4, x, true));
+    put(20, Math.hypot(hx, hy)); // sphere: centre 0, radius
+    put(24, -hx, -hy, 0, 2 * hx, 0, 0, 0, 2 * hy, 0, 0, 0, 0); // OBB corner and axes
+    dv.setUint32(72, 1, true);
+    return {
+        ...m,
+        positions: Float32Array.from(corners.flatMap(([sx, sy]) => [sx * hx, sy * hy, 0])),
+        normals: Int8Array.from(corners.flatMap(() => [0, 0, -127])),
+        normalW: undefined,
+        polygons: [tri([1, 3, 2]), tri([1, 2, 0])],
+        bounds,
+    };
+}
+
+/**
  * Bounds from the vertices when the source has none: sphere around the box centre, one OBB (`center` = minimum corner,
  * axes scaled by the box size, as the disc models), `num_shapes 1, is_obb 1`, hierarchy (0,0), the box again and the
  * polygon list `u16 count, u16 0..count-1`.

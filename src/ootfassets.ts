@@ -22,6 +22,7 @@ import {
     buildPs2Mod,
     writePs2ModelRecords,
     synthesizeBounds,
+    discSpriteCard,
     sphereHierarchyCount,
     rebuildObbHierarchy,
     remapObbPolygons,
@@ -978,6 +979,22 @@ export class OotfAssetBuilder {
             if (next.lossy) this.report.textures.lossy++;
             stored.body = next.body;
         }
+    }
+
+    /**
+     * Lay out a converted sprite card the way the disc's smoke sprites are (`discSpriteCard`): the model of a sprite
+     * animation (engine 1), which a projectile releases as its smoke or which an effect spawns. False when the model is not
+     * one of this builder's flat cards.
+     */
+    discSpriteLayout(id: number): boolean {
+        const m = this.models.find((x) => x.id === id);
+        if (!m || m.disc || m.records?.some((r) => r.type === MOD_CHARACTER || r.type === MOD_DISPLAY_LIST))
+            return false;
+        const card = discSpriteCard(m.model);
+        if (!card) return false;
+        m.model = card;
+        m.records = writePs2ModelRecords(card);
+        return true;
     }
 
     /**
