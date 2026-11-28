@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { OdbClass } from '../src/odb.ts';
-import { BREATH_STAND_INS, breathStandIn, isArenaPowerUp } from '../src/ootfbreath.ts';
+import {
+    BREATH_STAND_INS,
+    CONVERTED_BREATH_HUD_INDEX,
+    breathStandIn,
+    isArenaPowerUp,
+    powerUpHudIndex,
+} from '../src/ootfbreath.ts';
 import type { Ps2OdbIn } from '../src/ootfclass.ts';
 import { REFERENCE_ENGINES } from '../src/ootfcoverage.ts';
 
@@ -61,5 +67,30 @@ describe('OotF dragon power-up breath', () => {
         expect(isArenaPowerUp({ name: 'Some Power Up' }, 'Common/Multiplayer/Multiplayer Common')).toBe(true);
         expect(isArenaPowerUp({ name: 'Fireball Power Up' }, 'Common/Resources/Resources')).toBe(false);
         expect(isArenaPowerUp({ name: 'Multiplier' }, undefined)).toBe(false);
+    });
+});
+
+describe('powerUpHudIndex', () => {
+    const fields = [{ name: 'Weapon' }, { name: 'Alt. Weapon' }, { name: 'HUD Bitmap Index' }];
+    const natives = [
+        { fields, data: [13322, 10724, 0] }, // fire
+        { fields, data: [13604, 13809, 2] }, // ice
+        { fields, data: [10735, 10736, 3] }, // lightning
+    ];
+
+    it('takes the icon of the disc power-up with the same breath', () => {
+        expect(powerUpHudIndex(fields, [10735, 10736, 0], natives)).toBe(3);
+        expect(powerUpHudIndex(fields, [13604, 18244, 0], natives)).toBe(2);
+        expect(powerUpHudIndex(fields, [0, 13809, 0], natives)).toBe(2);
+        expect(powerUpHudIndex(fields, [13322, 10724, 0], natives)).toBe(0);
+    });
+
+    it('gives a breath converted from the PC the green orb', () => {
+        expect(powerUpHudIndex(fields, [18299, 0, 0], natives)).toBe(CONVERTED_BREATH_HUD_INDEX);
+    });
+
+    it('leaves a power-up without a breath or without the field alone', () => {
+        expect(powerUpHudIndex(fields, [0, 0, 1], natives)).toBeNull();
+        expect(powerUpHudIndex(fields.slice(0, 2), [18299, 0], natives)).toBeNull();
     });
 });

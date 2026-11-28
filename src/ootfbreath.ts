@@ -56,3 +56,43 @@ export function breathStandIn(
     const ref = i >= 0 ? (native!.data?.[i] ?? 0) : 0;
     return ref ? { ref: ref >>> 0, powerUp } : null;
 }
+
+/**
+ * The disc's breath icon (`HUD Bitmap Index` of a Dragon Power-up: 0 fire, 1 sonic, 2 ice, 3 lightning, 4 darkness, a green
+ * orb) for a converted power-up whose breath has no disc power-up. The PC power-up has no such field, so every converted one
+ * kept the template's 0 and the HUD showed the flame for any breath. Only the Order of the Flame poison gas breath has no
+ * Drakan 2 class; the green orb is the nearest icon.
+ */
+export const CONVERTED_BREATH_HUD_INDEX = 4;
+
+/** The PS2-only field of the Dragon Power-up that picks the breath icon in the HUD (bottom right orb). */
+export const HUD_INDEX_FIELD = 'HUD Bitmap Index';
+
+/**
+ * The HUD icon index a converted Dragon Power-up should carry, from its (PS2) breath references: the icon of the disc
+ * power-up in the same ODB whose Weapon or Alt. Weapon is the same class (a name-mapped or stand-in breath), else
+ * `CONVERTED_BREATH_HUD_INDEX` for a breath converted from the PC. Null for a power-up without a breath (an inert crystal)
+ * or when the fields are missing.
+ */
+export function powerUpHudIndex(
+    fields: readonly { name: string }[],
+    data: readonly number[],
+    natives: readonly { fields?: readonly { name: string }[]; data?: readonly number[] }[],
+): number | null {
+    const at = (fs: readonly { name: string }[] | undefined, name: string): number =>
+        fs?.findIndex((f) => f.name === name) ?? -1;
+    const hud = at(fields, HUD_INDEX_FIELD);
+    if (hud < 0) return null;
+    const breaths = BREATH_FIELDS.map((n) => at(fields, n))
+        .filter((i) => i >= 0)
+        .map((i) => (data[i] ?? 0) >>> 0)
+        .filter((r) => r !== 0);
+    if (!breaths.length) return null;
+    for (const ref of breaths)
+        for (const n of natives) {
+            const h = at(n.fields, HUD_INDEX_FIELD);
+            if (h < 0 || !n.data) continue;
+            if (BREATH_FIELDS.some((f) => (n.data![at(n.fields, f)] ?? 0) >>> 0 === ref)) return n.data[h] ?? 0;
+        }
+    return CONVERTED_BREATH_HUD_INDEX;
+}

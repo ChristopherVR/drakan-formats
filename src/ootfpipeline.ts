@@ -1,6 +1,6 @@
 import { bridgeMesh } from './ootfbridgemodel.ts';
 import { composeBody } from './ootfpropcompose.ts';
-import { DRAGON_POWERUP_RFL, breathStandIn, isArenaPowerUp } from './ootfbreath.ts';
+import { DRAGON_POWERUP_RFL, HUD_INDEX_FIELD, breathStandIn, isArenaPowerUp, powerUpHudIndex } from './ootfbreath.ts';
 import { secondaryStandIn } from './ootfsecondary.ts';
 import { buildBowAimMetadata } from './ootfbowaim.ts';
 import { buildCrystalMetadata } from './ootfcrystal.ts';
@@ -59,6 +59,7 @@ import {
     ODB_FIELDS_TYPE,
     buildOdbIndex,
     classFieldDefault,
+    parseClassBody,
     parseOdbClasses,
     type OdbClass,
 } from './odb.ts';
@@ -2160,6 +2161,24 @@ export async function convertOotfLevels(
                         `pickup generator: class "${s.name}" (${s.file} ${s.classId}) is inert: no model, breath or sound`,
                     );
                 }
+            // The HUD's breath icon comes from the power-up (a PS2-only field the PC class lacks): the icon of the disc
+            // power-up with the same breath, the green orb for the converted poison gas.
+            for (const s of plan.synthesized) {
+                // arena power-ups breathe through the host (drakan_pvp.cpp), their icon stays
+                if (s.rfl !== DRAGON_POWERUP_RFL || inertPowerUps.includes(s) || isArenaPowerUp(s, undefined)) continue;
+                const fields = s.cls.fields ?? [];
+                const body = parseClassBody(splitClassRecord(s.record).body);
+                const odb = ps2Odbs.find((o) => o.file.toUpperCase() === s.file.toUpperCase());
+                const natives = [...(odb?.classes.values() ?? [])].filter((c) => c.rflClass === DRAGON_POWERUP_RFL);
+                const hud = body && powerUpHudIndex(fields, body.data, natives);
+                const i = fields.findIndex((f) => f.name === HUD_INDEX_FIELD);
+                if (!body || hud === null || i < 0 || i >= body.data.length || body.data[i] === hud) continue;
+                const data = [...body.data];
+                data[i] = hud;
+                s.record = cloneClassRecord(s.record, s.name, data);
+                s.cls = { ...s.cls, data };
+                log(`breath icon: class "${s.name}" (${s.file} ${s.classId}) shows HUD icon ${hud}`);
+            }
             const bowAim = buildBowAimMetadata(plan, (key) => sourceByKey.get(key));
             if (bowAim.text) res.files['gameplay/bows.ini'] = strToU8(bowAim.text);
             res.warnings.push(...bowAim.warnings);
