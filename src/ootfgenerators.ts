@@ -25,7 +25,7 @@
  *    pack), or by the trigger itself when it is a Timer or starts none.
  */
 
-import { FIELD_CLASS, encodeScalar, fieldBase, fieldIsArray, type ClassFieldDef } from './fields.ts';
+import { FIELD_CLASS, decodeFieldValue, encodeScalar, fieldBase, fieldIsArray, type ClassFieldDef } from './fields.ts';
 import type { LvlObject } from './lvl.ts';
 import { MESSAGE_BLOW_UP, MESSAGE_OFF, MESSAGE_ON } from './logic.ts';
 import { parseClassBody, type OdbClass } from './odb.ts';
@@ -310,4 +310,93 @@ export function inertPowerUpRecord(
         record: buildPlainClassRecord({ name, group, rfl: b.rflClass, icon: b.icon, fieldCount: b.fieldCount, data }),
         data,
     };
+}
+
+/** PC engine id of the Quickening Effect and of a lightning bolt. */
+export const QUICKENING_RFL = 80;
+const BOLT_RFL = 58;
+
+export interface QuickeningGenerator {
+    /** PC object id of the Quickening Effect (its Particle Spawner stand-in stays as it was). */
+    effect: number;
+    /** PC object id of the new generator that releases lightning round Arokh. */
+    generator: number;
+    db: number;
+    /** The generator's class: a lightning generator of the effect's own database. */
+    classId: number;
+    cls: OdbClass;
+}
+
+/**
+ * The PC Quickening Effect (engine 80) draws sparks, flare rings and lightning round Arokh while a power-up scene holds
+ * him (ootfquickening.ts). The PS2 has no engine 80 and the Particle Spawner that stands in draws nothing in game, so
+ * each effect gets one more object: a generator of lightning bolts (engine 58) of the effect's own database, the one of
+ * the crystal's element (Wartok's poison: the "Gas Lightning Generator" the level already places round its shrine, whose
+ * bolts draw on the PS2). It waits for a message (Run Mode 1, On Trigger 0); the scene moves it onto Arokh and starts and stops it. A new
+ * generator class of the effect's own "Quickening Lightning" was tried first: its record converted but its object never
+ * spawned (journal 2026-11-28/arokh-powerup-scene.md). The object takes the highest free id below the level's largest,
+ * like the pickup generator.
+ */
+export function addQuickeningGenerators(pc: PcLevel): QuickeningGenerator[] {
+    const out: QuickeningGenerator[] = [];
+    const objects = pc.list.objects;
+    const used = new Set(objects.map((o) => o.id));
+    let gap = objects.reduce((m, o) => Math.max(m, o.id), 0) - 1;
+    const nextObject = (): number => {
+        while (gap > 0 && used.has(gap)) gap--;
+        const id = gap > 0 ? gap : Math.max(...used, 0) + 1;
+        used.add(id);
+        return id;
+    };
+    for (const o of [...objects]) {
+        if (rflOf(pc, o) !== QUICKENING_RFL) continue;
+        const table = pc.classes.get(o.dbIndex);
+        if (!table) continue;
+        const cls = boltGenerator(table, quickeningElement(pc));
+        if (!cls) continue;
+        const obj: LvlObject = {
+            ...o,
+            id: nextObject(),
+            classId: cls.id,
+            flags: (o.flags | 1) & ~0x100,
+            scale: null,
+            links: [],
+            params: [],
+            data: [],
+        };
+        objects.push(obj);
+        out.push({ effect: o.id, generator: obj.id, db: o.dbIndex, classId: cls.id, cls });
+    }
+    return out;
+}
+
+/** The element of the level's Quickening crystal (its power-up class name), as the lightning generators name it. */
+function quickeningElement(pc: PcLevel): string | undefined {
+    for (const o of pc.list.objects) {
+        const name = rflOf(pc, o) === DRAGON_POWERUP_RFL ? pc.classes.get(o.dbIndex)?.get(o.classId)?.name : undefined;
+        if (!name || !/quickening/i.test(name)) continue;
+        if (/poison|gas/i.test(name)) return 'gas';
+        if (/ice|frost/i.test(name)) return 'ice';
+        if (/magma|lava|fire/i.test(name)) return 'lava';
+        if (/lightning/i.test(name)) return 'light';
+    }
+    return undefined;
+}
+
+/**
+ * A model-less generator of the table whose every spawn is a lightning bolt of the same table: the one named after the
+ * crystal's element ("Gas Lightning Generator" for Wartok's poison, "Ice ...", "Light ...", "Lava ..."), else the lowest id.
+ */
+function boltGenerator(table: ReadonlyMap<number, OdbClass>, element?: string): OdbClass | undefined {
+    const all = [...table.values()].sort((a, b) => a.id - b.id).filter((c) => releasesBolts(table, c));
+    return all.find((c) => element && c.name.trim().toLowerCase() === `${element} lightning generator`) ?? all[0];
+}
+
+function releasesBolts(table: ReadonlyMap<number, OdbClass>, c: OdbClass): boolean {
+    if (c.rflClass !== GENERATOR_RFL || c.model || added.has(c)) return false;
+    const i = fieldIndexByName(c.fields, 'Spawn Object');
+    const f = c.fields?.[i];
+    if (!f || fieldBase(f.type) !== FIELD_CLASS || !fieldIsArray(f.type)) return false;
+    const refs = decodeFieldValue(f.type, c.data?.[i] ?? 0, c.data ?? []) as number[];
+    return refs.length > 0 && refs.every((r) => table.get(r)?.rflClass === BOLT_RFL);
 }

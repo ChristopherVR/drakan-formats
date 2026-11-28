@@ -104,6 +104,7 @@ import { applyCulling, planLevelCulling, sceneFileKey, type LevelCulling } from 
 import { carryCreatures, type CarrierRig } from './ootfcarry.ts';
 import type { CreatureGround, EndMessage, PcSeqActor, PcSequence, PlayerGround } from './ootfseq.ts';
 import { actorKeyPositions, addEndMessages, addSceneDoorHolds, lastBodyClip } from './ootfseq.ts';
+import { quickeningAtDragon } from './ootfquickening.ts';
 import { parseSequence, writeSequence, type SsdActor } from './story/ssd.ts';
 import { planShellTrims } from './ootfshell.ts';
 import { convertStompPlayers, pcStompPlayer } from './ootfstomp.ts';
@@ -274,9 +275,11 @@ import { addBlowUpPropActors, addBlowUpProps, type BlowUpProp } from './ootfblow
 import {
     PICKUP_GENERATOR_PS2_PARAMS,
     addPickupGenerators,
+    addQuickeningGenerators,
     inertPowerUpRecord,
     timerBlowUpToOn,
     type PickupGenerator,
+    type QuickeningGenerator,
 } from './ootfgenerators.ts';
 import {
     dragonChannelMap,
@@ -1085,6 +1088,20 @@ export async function convertOotfLevels(
             }
             log(
                 `pickup generator ${pc.path}: power-up ${g.powerUp} ("${g.shown.name}") released by generator ${g.generator} ("${g.cls.name}") on the message of ${g.triggers.join(' ')} (toggler ${g.toggler}); the placed one is inert, without a model, under the ground`,
+            );
+        }
+    }
+    // Quickening Effects (PC engine 80, drawn round Arokh in the power-up scenes): a generator of the effect's lightning
+    // that the scene moves onto Arokh and starts (ootfquickening.ts). After the pickup generators, whose ids it follows.
+    const quickeningGenerators = new Map<PcLevel, QuickeningGenerator[]>();
+    for (const pc of pcs) {
+        const gens = addQuickeningGenerators(pc);
+        if (!gens.length) continue;
+        quickeningGenerators.set(pc, gens);
+        for (const q of gens) {
+            used.set(`${pc.path}|${q.db}:${q.classId}`, { db: q.db, id: q.classId, cls: q.cls, pc });
+            log(
+                `quickening generator ${pc.path}: effect ${q.effect} gets generator ${q.generator} of "${q.cls.name}", moved onto Arokh by its scene`,
             );
         }
     }
@@ -3500,6 +3517,12 @@ export async function convertOotfLevels(
                         return cls ? tockFor(cls) : undefined;
                     };
                     const cull = c ? cullRewrite(culling, c) : undefined;
+                    const rflObjects = (rfl: number): Set<number> =>
+                        new Set(
+                            pc.list.objects
+                                .filter((o) => pc.classes.get(o.dbIndex)?.get(o.classId)?.rflClass === rfl)
+                                .map((o) => o.id),
+                        );
                     const conv = await convertPcSequences(ssdReader, {
                         maps: {
                             objectIdMap: sceneObjectIds,
@@ -3689,9 +3712,13 @@ export async function convertOotfLevels(
                         ),
                         rewrite: (seq) =>
                             carry(
-                                addBlowUpPropActors(
-                                    cull ? cull(seq) : seq,
-                                    new Map((blowUpProps.get(pc) ?? []).map((b) => [b.generator, b.prop])),
+                                quickeningAtDragon(
+                                    addBlowUpPropActors(
+                                        cull ? cull(seq) : seq,
+                                        new Map((blowUpProps.get(pc) ?? []).map((b) => [b.generator, b.prop])),
+                                    ),
+                                    new Map((quickeningGenerators.get(pc) ?? []).map((q) => [q.effect, q.generator])),
+                                    rflObjects(28),
                                 ),
                             ),
                         usedIds: used,

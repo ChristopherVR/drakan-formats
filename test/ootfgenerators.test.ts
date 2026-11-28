@@ -4,7 +4,13 @@ import type { LvlObject } from '../src/lvl.ts';
 import type { PcLevel } from '../src/pc.ts';
 import { decodeFieldValue } from '../src/fields.ts';
 import { buildPlainClassRecord, mergeDefaults } from '../src/ootfclass.ts';
-import { PICKUP_BURY_DEPTH, addPickupGenerators, inertPowerUpRecord, timerBlowUpToOn } from '../src/ootfgenerators.ts';
+import {
+    PICKUP_BURY_DEPTH,
+    addPickupGenerators,
+    addQuickeningGenerators,
+    inertPowerUpRecord,
+    timerBlowUpToOn,
+} from '../src/ootfgenerators.ts';
 import { parseClassBody } from '../src/odb.ts';
 import { joinClassRecord, splitClassRecord } from '../src/odbwrite.ts';
 import { pcFieldNumber } from '../src/ootfpuzzle.ts';
@@ -270,5 +276,50 @@ describe('mergeDefaults for lightning bolts', () => {
         expect(fromF32(mergeDefaults(pc, tpl).data[0]!)).toBeCloseTo(0.05);
         const other = cls(3, 'Flipbook', 134, [[2, 'Seconds Per Frame']], [f32(0.001)]);
         expect(fromF32(mergeDefaults(other, { ...tpl, rflClass: 134 }).data[0]!)).toBeCloseTo(0.001);
+    });
+});
+
+describe('addQuickeningGenerators', () => {
+    const bolt = (id: number, name: string) => cls(id, name, 58, [], []);
+    const boltGen = (id: number, name: string, spawn: number) =>
+        cls(id, name, 63, generatorFields, [(1 << 16) | 8, 1, f32(1), f32(1), 0, f32(0), 1, 0, spawn]);
+    const effect = cls(30, 'Quickening Effect', 80, [[0x2003, 'Lightning Object']], [12]);
+    const quickLevel = (crystal: string): PcLevel => {
+        const objects = [obj(400, 4, [], 0, 4), obj(500, 30, [3212], 1, 6)];
+        objects[1]!.pos = [283648, 15187, 276224];
+        return {
+            path: 'lvl',
+            list: { objects, warnings: [] },
+            classes: new Map([
+                [4, new Map([[4, { ...powerUp, name: crystal }]])],
+                [
+                    6,
+                    new Map<number, OdbClass>([
+                        [10, bolt(10, 'Ice Lightning01')],
+                        [11, bolt(11, 'Gas Lightning01')],
+                        [12, bolt(12, 'Quickening Lightning')],
+                        [20, boltGen(20, 'Ice Lightning Generator', 10)],
+                        [21, boltGen(21, 'Gas Lightning Generator', 11)],
+                        [22, boltGen(22, 'Smoke Generator', 4)],
+                        [30, effect],
+                    ]),
+                ],
+            ]),
+        } as unknown as PcLevel;
+    };
+
+    it("adds a generator of the crystal's lightning where the effect stands, linked to nothing", () => {
+        const pc = quickLevel('Poison Gas Quickening Power up');
+        const made = addQuickeningGenerators(pc);
+        expect(made.map((q) => [q.effect, q.generator, q.db, q.classId])).toEqual([[500, 499, 6, 21]]);
+        const o = pc.list.objects.find((x) => x.id === 499)!;
+        expect([o.classId, o.dbIndex, o.pos, o.links, o.flags & 1]).toEqual([21, 6, [283648, 15187, 276224], [], 1]);
+    });
+
+    it('takes the lowest bolt generator when no element matches, and none without one', () => {
+        expect(addQuickeningGenerators(quickLevel('Fireball Power Up'))[0]!.classId).toBe(20);
+        const bare = quickLevel('Ice Quickening Powerup');
+        for (const id of [20, 21]) bare.classes.get(6)!.delete(id);
+        expect(addQuickeningGenerators(bare)).toEqual([]);
     });
 });
