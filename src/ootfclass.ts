@@ -414,9 +414,14 @@ const OWN_DEFAULTS_RFL: ReadonlySet<number> = new Set([51, 104, 111]);
  * Damage x speed / 2048 (handler 0x45a148), less than a barrel's 5 health. Ground Objects (17): the disc's "Barrel",
  * "Crate" and "Crate Short" have 5 health where the PC ones have 10 or 20 (Islands, Alwarren, Islands Night, Ruined Village,
  * Wartok Canyons, Grimstone Mines, Grotto: 77 objects), so they broke at the first blow; the campaign audit of 14 November
- * found no other scalar default of a name-mapped Ground Object that differs.
+ * found no other scalar default of a name-mapped Ground Object that differs. Looping/Triggered Sounds (6): the PC
+ * "Sound Trigger" (Grimstone Mines) plays its clip when triggered (Play Mode 3 Triggered, Location 2 Camera), the disc's
+ * "Sound Trigger" (LEVEL1ON) continuously at the object (Play Mode 1, Location 0), so Rynn's "This must be the crusher"
+ * repeated every 1.5 s near the crusher room from the level start. The two enums agree on 0 to 4 (PC Once, Looping,
+ * Intermittent, Triggered, Looping+Triggered; PS2 Once, Continuous, Intermittent, Triggered+Once, Triggered+Continuous,
+ * Triggered+Intermittent) and on Location (Effect Site, Player, Camera, then the PS2's Rynn, Arokh).
  */
-const PC_DEFAULTS_RFL: ReadonlySet<number> = new Set([16, 17]);
+const PC_DEFAULTS_RFL: ReadonlySet<number> = new Set([6, 16, 17]);
 /**
  * PC defaults `keepsPcDefaults` leaves at the PS2 class's value. A Rigid Body's health: the body takes its own hits off it
  * (0x45ede0 from the hit handler, terrain bounces included) and is removed at 0, and the PC "Explosion Generator" it would

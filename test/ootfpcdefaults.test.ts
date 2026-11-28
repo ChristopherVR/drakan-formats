@@ -109,9 +109,18 @@ describe('PC class defaults of name-mapped classes', () => {
         expect(params(r, 1765)).toEqual({ 'Increment (+1) Message': 4, 'Decrement (-1) Message': 8, Delay: 0.5 });
     });
 
-    it('leaves objects alone without the hook, and limits it to logic classes other than Stomp Players and markers, and Rigid Bodies', () => {
+    it('leaves objects alone without the hook, and limits it to logic classes other than Stomp Players and markers, sounds, Rigid Bodies and Ground Objects', () => {
         expect(params(convert([object(672)], false), 672)).toEqual({});
-        expect([7, 62, 61, 121, 136, 16, 17].map(keepsPcDefaults)).toEqual([true, true, true, true, true, true, true]);
+        expect([7, 62, 61, 121, 136, 6, 16, 17].map(keepsPcDefaults)).toEqual([
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+        ]);
         expect([51, 104, 111, 33, 34, 19, undefined].map(keepsPcDefaults)).toEqual([
             false,
             false,
@@ -160,5 +169,43 @@ describe('PC class defaults of name-mapped Rigid Bodies', () => {
         expect(got['Damage Player']).toBe(1);
         expect(got['Friction']).toBeCloseTo(0.2);
         expect('Health (-1 = immortal)' in got).toBe(false);
+    });
+});
+
+describe('PC class defaults of name-mapped sounds', () => {
+    // Grimstone Mines: the PC "Sound Trigger" plays its line once when its detector triggers it, at the camera; the disc's
+    // "Sound Trigger" plays continuously at the object, so the line repeated from the level start.
+    const sound = (data: number[], extra = false): OdbClass => ({
+        id: 1016,
+        name: 'Sound Trigger',
+        rflClass: 6,
+        runtimeClass: 0x10006,
+        group: 1,
+        fields: [
+            { type: 0x1005, name: 'Sounds' },
+            { type: T_ENUM, name: 'Play Mode' },
+            ...(extra ? [{ type: T_ENUM, name: 'Plays overlay music (Triggered only) ?' }] : []),
+            { type: T_FLOAT, name: 'Average Period (sec)' },
+            { type: T_FLOAT, name: 'Period random deviation' },
+            { type: T_ENUM, name: 'Location' },
+        ],
+        data,
+    });
+    const pc = sound([0, 3, f32(6), f32(1.5), 2]);
+    const ps2 = sound([0, 1, 0, f32(6), f32(1.5), 0], true);
+    const target: ClassTarget = { dbIndex: 4, classId: 1016, cls: ps2 };
+    const lv = level(pc, [object(2676)]);
+
+    it('keeps the PC play mode and location', () => {
+        const r = convertPcLevel(lv, {
+            template: { header: lv.header, classes: new Map([[4, new Map([[1016, ps2]])]]) },
+            textureFallback: 0,
+            resolveClass: () => target,
+            keepPcDefaults: (c, t) => keepsPcDefaults(c.rflClass) && t === target,
+        });
+        const got = Object.fromEntries(
+            objectParamSpecs(r.objects.objects.find((o) => o.id === 2676)!).map((s) => [s.name, s.value]),
+        );
+        expect(got).toEqual({ 'Play Mode': 3, Location: 2 });
     });
 });
