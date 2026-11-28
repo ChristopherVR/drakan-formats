@@ -960,6 +960,24 @@ const isRelease = (x: PcAction): boolean => x.type === 5 && x.time > 0 && view(x
 
 const lookup = (m: RefLookup | undefined, k: number): number | undefined => m?.get(k >>> 0);
 
+/**
+ * The PC clip ref (`(db << 16) | id`) of the actor's last whole-body animation (channel 0) at or before the time it is
+ * given back to the game (its last release, or its last action without one); undefined when it plays none. Picks the end
+ * idle that suits the pose the scene leaves: Rynn still riding Arokh at the end of Wartok's "quickening" was given the
+ * standing idle and stood on his back after the scene.
+ */
+export function lastBodyClip(a: Pick<PcSeqActor, 'actions'>): number | undefined {
+    let end = -Infinity;
+    for (const x of a.actions) if (isRelease(x)) end = Math.max(end, x.time);
+    if (end === -Infinity) end = Infinity;
+    let best: { time: number; ref: number } | undefined;
+    for (const x of a.actions) {
+        if (x.type !== 1 || x.time > end || view(x.payload).getUint32(0, true) !== 0) continue;
+        if (!best || x.time >= best.time) best = { time: x.time, ref: view(x.payload).getUint32(4, true) };
+    }
+    return best?.ref;
+}
+
 /** Rewrite the channel word at `at` through the actor's channel map (kept, with a warning, when the map has no entry). */
 function remapChannel(out: Uint8Array, at: number, opts: SequenceConvertOptions, report: SequenceReport): void {
     const m = opts.maps.channelMap;

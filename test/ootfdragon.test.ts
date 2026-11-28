@@ -4,6 +4,7 @@ import type { OdbClass } from '../src/odb.ts';
 import {
     DRAGON_JOINTS,
     dragonChannelMap,
+    dragonFlightClips,
     dragonPartners,
     dragonReadyClip,
     isDragonPair,
@@ -101,6 +102,25 @@ describe('ootfdragon', () => {
         expect([...nativeDragonClips(pc, disc)]).toEqual([
             [545, 1607],
             [535, 1595],
+        ]);
+    });
+
+    it('keeps the flight clips for a scene that gives Arokh back in the air', () => {
+        const pc = cls([
+            ['Ready', 545],
+            ['Fly', 535],
+            ['Hover', 541],
+            ['Soar', 0],
+        ]);
+        const disc = cls([
+            ['Ready', 1607],
+            ['Fly', 1595],
+            ['Hover', 1635],
+            ['Soar', 1640],
+        ]);
+        expect([...dragonFlightClips(pc, disc)]).toEqual([
+            [535, 1595],
+            [541, 1635],
         ]);
     });
 

@@ -165,6 +165,29 @@ export function nativeDragonClips(
 }
 
 /**
+ * PC clip id -> disc clip id for the flight clips both Dragon classes name (Fly, Hover, Soar): the end idle of a scene that
+ * gives Arokh back in the air (Wartok's "quickening" ends with him hovering), where the ground Ready clip would hold his
+ * wings folded under him until his controller picks a clip of its own.
+ */
+export function dragonFlightClips(
+    pc: Pick<OdbClass, 'fields' | 'data'>,
+    disc: Pick<OdbClass, 'fields' | 'data'>,
+): Map<number, number> {
+    const flight = new Map<number, number>();
+    const all = nativeDragonClips(pc, disc);
+    const fieldClip = (c: Pick<OdbClass, 'fields' | 'data'>, name: string): number | undefined => {
+        const i = c.fields?.findIndex((f) => f.name.trim().toLowerCase() === name) ?? -1;
+        const v = i >= 0 ? classFieldDefault(c, i) : undefined;
+        return typeof v === 'number' && v > 0 ? v & 0xffff : undefined;
+    };
+    for (const name of ['fly', 'hover', 'soar']) {
+        const id = fieldClip(pc, name);
+        if (id !== undefined && all.has(id)) flight.set(id, all.get(id)!);
+    }
+    return flight;
+}
+
+/**
  * The disc Dragon class's Ready clip: played as the end idle when a scene gives Arokh back to the game (as the player gets
  * hers), so he does not hold the last acting clip of the scene. Undefined without one.
  */

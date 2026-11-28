@@ -103,7 +103,7 @@ import { SUBTITLE_FORMAT, SUBTITLE_VERSION, type SubtitleLine, type SubtitleTabl
 import { applyCulling, planLevelCulling, sceneFileKey, type LevelCulling } from './ootfcull.ts';
 import { carryCreatures, type CarrierRig } from './ootfcarry.ts';
 import type { CreatureGround, EndMessage, PcSeqActor, PcSequence, PlayerGround } from './ootfseq.ts';
-import { actorKeyPositions, addEndMessages, addSceneDoorHolds } from './ootfseq.ts';
+import { actorKeyPositions, addEndMessages, addSceneDoorHolds, lastBodyClip } from './ootfseq.ts';
 import { parseSequence, writeSequence, type SsdActor } from './story/ssd.ts';
 import { planShellTrims } from './ootfshell.ts';
 import { convertStompPlayers, pcStompPlayer } from './ootfstomp.ts';
@@ -280,6 +280,7 @@ import {
 } from './ootfgenerators.ts';
 import {
     dragonChannelMap,
+    dragonFlightClips,
     dragonPartners,
     dragonReadyClip,
     isDragonPair,
@@ -3354,6 +3355,9 @@ export async function convertOotfLevels(
                             channels: player.channelMap(source.skeleton),
                             source,
                             idle: await player.nativeClip('ncidle'),
+                            // A scene that ends with her still riding Arokh (PC clip "ride") ends on the disc Ride
+                            // clip: the standing idle left her standing on his back after the scene.
+                            ride: await player.nativeClip('ride'),
                         };
                     })();
                     // Arokh's scene clips on the disc dragon (ootfdragon.ts) and his channel map, PC rig -> disc rig.
@@ -3395,7 +3399,13 @@ export async function convertOotfLevels(
                             disc ? nativeDragonClips(cls, disc) : new Map(),
                         );
                         for (const w of r.warnings) res.warnings.push(`sequences ${pc.path}: dragon clips: ${w}`);
-                        return r.map.size ? { ...r, idle: disc ? dragonReadyClip(disc) : undefined } : null;
+                        return r.map.size
+                            ? {
+                                  ...r,
+                                  idle: disc ? dragonReadyClip(disc) : undefined,
+                                  flight: disc ? dragonFlightClips(cls, disc) : new Map<number, number>(),
+                              }
+                            : null;
                     })();
                     // Skeleton and clips of every skinned creature the scenes place, for the carried-creature poses (ootfcarry.ts).
                     const creatureRigs = new Map<number, CarrierRig>();
@@ -3540,12 +3550,22 @@ export async function convertOotfLevels(
                                     },
                                 };
                             },
-                            endIdleForActor: (_actor, targetId) =>
-                                targetId === playerId
-                                    ? playerScene?.idle
-                                    : targetId === dragonId
-                                      ? dragonScene?.idle
-                                      : undefined,
+                            endIdleForActor: (actor, targetId) => {
+                                const last = lastBodyClip(actor);
+                                const own = last !== undefined && last >>> 16 === 0 ? last & 0xffff : undefined;
+                                if (targetId === playerId) {
+                                    const name = own !== undefined ? playerScene?.source.anims.get(own)?.name : '';
+                                    return /^ride$/i.test(name?.trim() ?? '')
+                                        ? (playerScene?.ride ?? playerScene?.idle)
+                                        : playerScene?.idle;
+                                }
+                                if (targetId === dragonId)
+                                    return (
+                                        (own !== undefined ? dragonScene?.flight.get(own) : undefined) ??
+                                        dragonScene?.idle
+                                    );
+                                return undefined;
+                            },
                             // Every key keeps the actor's object scale (the two Wartoks of scene 1.1 placed at 1.5).
                             scaleForActor: (actor, targetId) => {
                                 if (targetId === playerId || targetId === dragonId) return undefined;

@@ -22,6 +22,7 @@ import {
     skeletonChannelMap,
     ssdEntryPath,
     sequenceSoundRefs,
+    lastBodyClip,
     type PcSeqActor,
 } from '../src/ootfseq.ts';
 
@@ -1130,5 +1131,23 @@ describe('transform key scale', () => {
         ]);
         expect((await keyScale(() => [0, 1, 1]))[0]).toEqual([1, 1, 1, 820]);
         expect((await keyScale(() => [2, 2]))[0]).toEqual([1, 1, 1, 820]);
+    });
+});
+
+describe('lastBodyClip', () => {
+    const anim = (t: number, channel: number, ref: number) => ({
+        type: 1,
+        time: t,
+        payload: Uint8Array.from([...u32(channel), ...u32(ref), ...u32(0), ...f32(0.85), ...f32(1), ...u32(0)]),
+    });
+    const run = (t: number, v: number) => ({ type: 5, time: t, payload: Uint8Array.from(u32(v)) });
+
+    it('is the last whole-body clip up to the release', () => {
+        // Wartok's "quickening": Rynn rides (560) for the whole scene, a neck clip on another channel does not count
+        expect(lastBodyClip({ actions: [run(0, 0), anim(0, 0, 560), anim(3, 4, 900), run(41.5, 1)] })).toBe(560);
+        // a clip after the release is the game's, not the scene's
+        expect(lastBodyClip({ actions: [anim(0, 0, 560), anim(10, 0, 561), run(5, 1), anim(20, 0, 562)] })).toBe(560);
+        expect(lastBodyClip({ actions: [anim(0, 0, 560), anim(10, 0, 561)] })).toBe(561);
+        expect(lastBodyClip({ actions: [run(0, 0), run(4, 1)] })).toBeUndefined();
     });
 });
