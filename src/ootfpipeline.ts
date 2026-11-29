@@ -231,7 +231,7 @@ import {
     type Ps2ModelSubstitution,
 } from './ootfps2model.ts';
 import { readPs2Neutral, type PcModel } from './ootfmodel.ts';
-import { heldItemDisplayList } from './ootfdisplaylist.ts';
+import { heldItemRecords, type HeldItemRecords } from './ootfdisplaylist.ts';
 import { TXD_ENTRY_TYPE } from './txd.ts';
 import type { DiscModelSource } from './ootfassets.ts';
 import { ownModelClasses } from './ootfownmodel.ts';
@@ -5244,22 +5244,32 @@ export async function convertOotfLevels(
                 }
                 modEntries.push({ type: e.type, id: e.id, sub: e.sub, data });
             }
-            // A held disc weapon is in Rynn's shadow only when it has a strip display list (heldItemDisplayList).
+            // A held disc weapon is in Rynn's shadow only when it has a strip display list (heldItemRecords). The list needs
+            // the vertex total padded to a multiple of 4, so its 0x0203 and 0x0208 records are replaced too.
             for (const id of [...nativeWeaponModels].sort((a, b) => a - b)) {
                 const name = mod.find(0x0200, id);
                 const skin = mod.find(0x0208, id);
-                if (!name || !skin || mod.find(0x0211, id)) continue;
-                let list: Uint8Array | null = null;
+                const verts = mod.find(0x0203, id);
+                if (!name || !skin || !verts || mod.find(0x0211, id)) continue;
+                let held: HeldItemRecords | null = null;
                 let why = 'does not fit one vertex window';
                 try {
                     const model = await readPs2Neutral(mod, id);
-                    if (model) list = heldItemDisplayList(model, parseSkeleton(await mod.readRaw(skin), 'ps2'));
+                    if (model) held = heldItemRecords(model, await mod.readRaw(verts), await mod.readRaw(skin));
                 } catch (e) {
                     why = e instanceof Error ? e.message : String(e);
                 }
-                if (list) {
-                    modEntries.push({ type: 0x0211, id, sub: name.sub, data: list });
-                    log(`held weapon model ${id}: strip display list added for the character shadow`);
+                if (held) {
+                    for (const e of modEntries) {
+                        if (e.id !== id) continue;
+                        if (e.type === 0x0203) e.data = held.vertices;
+                        else if (e.type === 0x0208) e.data = held.skeleton;
+                    }
+                    modEntries.push({ type: 0x0211, id, sub: name.sub, data: held.list });
+                    log(
+                        `held weapon model ${id}: strip display list added for the character shadow` +
+                            (held.padded ? ` (${held.padded} zero pad vertices)` : ''),
+                    );
                 } else res.warnings.push(`held weapon model ${id}: no strip display list, no shadow (${why})`);
             }
             res.files[`${dir}/${hostStem}.MOD`] = writePs2Srsc([...modEntries, ...add.models]);

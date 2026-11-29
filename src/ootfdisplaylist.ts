@@ -1,5 +1,5 @@
 import { view } from './bytes.ts';
-import type { Skeleton, SkelWeight } from './ootfanim.ts';
+import { parseSkeleton, writePs2Skeleton, type Skeleton, type SkelWeight } from './ootfanim.ts';
 import type { NeutralModel, NeutralPoly } from './ootfmodel.ts';
 
 /**
@@ -733,4 +733,57 @@ export function heldItemDisplayList(
     }
     const identity = layout.source.every((s, i) => (i < nv ? s === i : s < 0));
     return layout.groups === 1 && identity ? layout.record : null;
+}
+
+/** The records of a held disc weapon model that gets a strip display list (`heldItemRecords`). */
+export interface HeldItemRecords {
+    /** 0x0211. */
+    list: Uint8Array;
+    /** 0x0203 with the zero pad vertices appended (the input bytes when none are needed). */
+    vertices: Uint8Array;
+    /** 0x0208 with the vertex total and the LOD's vertex count raised to the padded total. */
+    skeleton: Uint8Array;
+    /** Zero vertices appended (0 to 3). */
+    padded: number;
+}
+
+/**
+ * `heldItemDisplayList` plus the vertex and skeleton records the list needs: the vertex total of 0x0203 padded up to a
+ * multiple of 4 with zero vertices, as on every disc model with a list. The engine loads each group with a V3-32 UNPACK
+ * of `count` vertices whose data it sends as whole quadwords, so the bytes up to the next quadword after the last vertex
+ * reach the VIF as commands; on the disc they are the zero pad vertex (VIF NOPs). Without the pad they are whatever
+ * follows the posed vertex buffer in guest memory: an MPG or UNPACK there skips the vertex pass, sends the raw model
+ * positions as huge polygons, or overwrites the microcode (journal 2026-11-29/inventory-blank-icons.md).
+ *
+ * Pad vertices are unweighted, so the skinning leaves them at zero. Polygons (0x0204) are unchanged. Null when no list
+ * fits (see `heldItemDisplayList`) or when the records do not have the expected single-LOD layout.
+ */
+export function heldItemRecords(
+    model: Pick<NeutralModel, 'positions' | 'polygons'>,
+    verticesRecord: Uint8Array,
+    skeletonRecord: Uint8Array,
+): HeldItemRecords | null {
+    const nv = model.positions.length / 3;
+    const skeleton = parseSkeleton(skeletonRecord, 'ps2');
+    const lod = skeleton.lods[0];
+    if (skeleton.lods.length !== 1 || !lod || lod.firstVertex !== 0 || lod.vertexCount !== nv) return null;
+    // The skeleton is rewritten through the encoder: only when that gives back the record exactly.
+    if (!sameBytes(writePs2Skeleton(skeleton, null), skeletonRecord)) return null;
+    if (verticesRecord.length !== 2 + nv * 16 || view(verticesRecord).getUint16(0, true) !== nv) return null;
+    const list = heldItemDisplayList(model, skeleton);
+    if (!list) return null;
+    const total = pad4(nv);
+    if (total === nv) return { list, vertices: verticesRecord, skeleton: skeletonRecord, padded: 0 };
+    const vertices = new Uint8Array(2 + total * 16);
+    view(vertices).setUint16(0, total, true);
+    vertices.set(verticesRecord.subarray(2, 2 + nv * 12), 2);
+    vertices.set(verticesRecord.subarray(2 + nv * 12), 2 + total * 12);
+    const raised = writePs2Skeleton({ ...skeleton, lods: [{ ...lod, vertexCount: total }] }, null);
+    return { list, vertices, skeleton: raised, padded: total - nv };
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
 }

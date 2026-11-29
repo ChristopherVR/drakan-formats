@@ -6,10 +6,11 @@ import {
     DisplayListError,
     expandTriangles,
     heldItemDisplayList,
+    heldItemRecords,
     remapSkeletonVertices,
     withDisplayList,
 } from '../src/ootfdisplaylist.ts';
-import type { Skeleton } from '../src/ootfanim.ts';
+import { parseSkeleton, writePs2Skeleton, type Skeleton } from '../src/ootfanim.ts';
 import type { NeutralModel, NeutralPoly } from '../src/ootfmodel.ts';
 
 const key = (t: number, v: number[]): string => `${t}:${[...v].sort((a, b) => a - b).join(',')}`;
@@ -451,5 +452,83 @@ describe('heldItemDisplayList', () => {
     it('refuses a model that would need its vertices regrouped', () => {
         expect(heldItemDisplayList(bow, joints(20))).toBeNull(); // more joints than one group holds
         expect(heldItemDisplayList(model([grid(16)]), joints(9))).toBeNull(); // 289 vertices, past one window
+    });
+});
+
+describe('heldItemRecords', () => {
+    // The same 121-vertex item as a PS2 0x0203 and 0x0208 pair (one LOD covering every vertex).
+    const bow = model([grid(10)]);
+    const nv = 121;
+    const skeleton = (count: number, vertices = nv): Skeleton => ({
+        platform: 'ps2',
+        bounds: new Uint8Array(64),
+        lodNames: [],
+        nodes: Array.from({ length: count }, (_, j) => ({ name: `j${j}`, joint: j })),
+        totalVertices: vertices,
+        joints: Array.from({ length: count }, (_, j) => ({
+            xform: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+            mesh: 0,
+            firstChild: -1,
+            nextSibling: -1,
+            weights: [
+                Array.from({ length: nv }, (_, v) => v)
+                    .filter((v) => v % count === j)
+                    .map((vertex) => ({ vertex, weight: 1 })),
+            ],
+        })) as Skeleton['joints'],
+        lods: [{ distance: 0, usage: 0, node: 0, firstVertex: 0, vertexCount: vertices, firstPoly: 0, polyCount: 200 }],
+        animIds: [5],
+        channels: [],
+        spheres: [],
+        spheresPerLod: [[]],
+    });
+    const vertexRecord = (): Uint8Array => {
+        const b = new Uint8Array(2 + nv * 16);
+        const dv = new DataView(b.buffer);
+        dv.setUint16(0, nv, true);
+        bow.positions.forEach((p, i) => dv.setFloat32(2 + i * 4, p, true));
+        for (let v = 0; v < nv; v++) b.set([1, 2, 3, 0x7f], 2 + nv * 12 + v * 4);
+        return b;
+    };
+
+    it('pads the vertex total to a multiple of 4 with zero vertices, as the list needs', () => {
+        const verts = vertexRecord();
+        const held = heldItemRecords(bow, verts, writePs2Skeleton(skeleton(9), null))!;
+        expect(held).not.toBeNull();
+        expect(held.padded).toBe(3);
+        const dv = new DataView(held.vertices.buffer);
+        expect(held.vertices.length).toBe(2 + 124 * 16);
+        expect(dv.getUint16(0, true)).toBe(124);
+        // positions in place, then three zero positions; normals in place, then three zero normals
+        expect(held.vertices.subarray(2, 2 + nv * 12)).toEqual(verts.subarray(2, 2 + nv * 12));
+        expect([...held.vertices.subarray(2 + nv * 12, 2 + 124 * 12)].every((x) => x === 0)).toBe(true);
+        expect(held.vertices.subarray(2 + 124 * 12, 2 + 124 * 12 + nv * 4)).toEqual(verts.subarray(2 + nv * 12));
+        expect([...held.vertices.subarray(2 + 124 * 12 + nv * 4)].every((x) => x === 0)).toBe(true);
+        // the skeleton counts the pad vertices; the weights are unchanged (pad vertices have none)
+        const sk = parseSkeleton(held.skeleton, 'ps2');
+        expect(sk.totalVertices).toBe(124);
+        expect(sk.lods[0]!.vertexCount).toBe(124);
+        expect(sk.joints.map((j) => j.weights[0])).toEqual(skeleton(9).joints.map((j) => j.weights[0]));
+        // the list's group still names the 121 model vertices; the 0x0203 total is its padded start of the next group
+        expect(decodeDisplayList(held.list).groups).toEqual([{ count: nv, start: 0 }]);
+    });
+
+    it('keeps the records when the vertex total is already a multiple of 4', () => {
+        const four = model([grid(1), grid(1, 0, 4), grid(1, 0, 8)]); // 12 vertices
+        const verts = new Uint8Array(2 + 12 * 16);
+        new DataView(verts.buffer).setUint16(0, 12, true);
+        const sk12 = { ...skeleton(1, 12), joints: skeleton(1, 12).joints.map((j) => ({ ...j, weights: [[]] })) };
+        const rec = writePs2Skeleton(sk12, null);
+        const held = heldItemRecords(four, verts, rec)!;
+        expect(held.padded).toBe(0);
+        expect(held.vertices).toBe(verts);
+        expect(held.skeleton).toBe(rec);
+    });
+
+    it('refuses records it cannot rewrite exactly', () => {
+        const rec = writePs2Skeleton(skeleton(9), null);
+        expect(heldItemRecords(bow, vertexRecord().subarray(0, 100), rec)).toBeNull(); // not 2 + 16 n bytes
+        expect(heldItemRecords(bow, vertexRecord(), writePs2Skeleton(skeleton(9, 120), null))).toBeNull(); // LOD != model
+        expect(heldItemRecords(bow, vertexRecord(), writePs2Skeleton(skeleton(20), null))).toBeNull(); // no list fits
     });
 });
