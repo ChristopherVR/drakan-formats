@@ -1,6 +1,6 @@
 // Synthetic fixtures only; no game bytes.
 import { describe, expect, it } from 'vitest';
-import { SrscReader, decodeTxd } from '../src/index.ts';
+import { SrscReader, convertPcLevel, decodeTxd, parsePs2Terrain, ps2BlobFor, writePs2Terrain } from '../src/index.ts';
 import { writePs2Srsc } from '../src/ootfcontainer.ts';
 import { buildPs2Txd, encodePs2Texture, setExactSink } from '../src/ootftex.ts';
 import {
@@ -407,10 +407,25 @@ describe('liquid terrain textures', () => {
         out.set(u32(ref), 38);
         return out;
     };
+    const translucent = (): Uint8Array => {
+        const w = 8;
+        const pixels = new Uint8Array(54 + w * w * 4);
+        pixels.set(pcTex24(w, w, [0, 0, 0]).subarray(0, 54));
+        const dv = new DataView(pixels.buffer);
+        dv.setUint32(8, w * 4, true);
+        dv.setUint16(12, 32, true);
+        dv.setUint16(14, 8, true);
+        pixels[35] = 2;
+        for (let i = 54; i < pixels.length; i += 4) pixels.set([0, 0, 190, 128], i);
+        return withMaterial(pixels, 3);
+    };
     const pcTxd = writePs2Srsc([
         { type: 0x40, id: 5, sub: 0, data: withMaterial(pcTex24(32, 32, [20, 40, 60]), 1) }, // water
         { type: 0x40, id: 6, sub: 0, data: withMaterial(pcTex24(32, 32, [200, 60, 0]), 2) }, // lava
         { type: 0x40, id: 7, sub: 0, data: withMaterial(pcTex24(32, 32, [90, 80, 70]), 3) }, // a ground material
+        { type: 0x40, id: 8, sub: 0, data: translucent() },
+        { type: 0x40, id: 9, sub: 0, data: withMaterial(pcTex24(8, 8, [0, 100, 200]), 3) },
+        { type: 0x40, id: 10, sub: 0, data: withMaterial(pcTex24(8, 8, [0, 100, 200]), 99) },
     ]);
     const pcOdb = writePs2Srsc([
         { type: 0x0102, id: 1, sub: 0, data: pcClassRecord('Water', 0x72, [[2, 'Damage (hp/s)', f32(0)]]) },
@@ -439,6 +454,112 @@ describe('liquid terrain textures', () => {
             body: encodePs2Texture(opaque).body,
         })),
     );
+
+    function overlayLevel(): PcLevel {
+        const layer = (index: number, type: number, left: number[], right: number[]): TerrainLayer => ({
+            index,
+            id: 50 + index,
+            name: 'Test',
+            type,
+            originX: 5,
+            originZ: 7,
+            width: 3,
+            height: 1,
+            worldHeight: 1000,
+            heights: Float32Array.of(1000, 1000, 3000, 3000, 1000, 1000, 3000, 3000),
+            vertexFlags: new Uint16Array(8),
+            vertexMask: new Uint8Array(8),
+            cellFlags: new Uint16Array(3),
+            cellTexLeft: Uint32Array.from(left),
+            cellTexRight: Uint32Array.from(right),
+            cellUv: new Uint16Array(24),
+            flags: 0,
+            lightDirection: 0,
+            lightAscension: 0,
+            lightColor: 0,
+            ambientColor: 0,
+            lightDropoff: 0,
+            visible: [0, 1],
+            source: 'pc',
+        });
+        const overlay = layer(0, 2, [TEX_HOLE, TEX_HOLE, 7], [8, 8, 7]);
+        const ground = layer(1, 0, [7, 9, 7], [7, 9, 7]);
+        ground.heights = ground.heights.map((y) => y - 128);
+        const collision = layer(2, 0, [TEX_INVISIBLE, TEX_HOLE, TEX_INVISIBLE], Array(3).fill(TEX_INVISIBLE));
+        return {
+            path: 'Lvl/Lvl.lvl',
+            header: {
+                name: { raw: new Uint8Array(), text: 'Test' },
+                maxWidth: 64,
+                maxHeight: 64,
+                dependencies: [],
+                trailer: new Uint8Array(),
+            },
+            terrain: [overlay, ground, collision],
+            list: { objects: [], warnings: [] },
+            classes: new Map(),
+            odbPaths: new Map(),
+            warnings: [],
+        };
+    }
+
+    it('bakes a decorative overlay over each original ground tile and keeps the collision geometry', async () => {
+        const level = overlayLevel();
+        const { mapTexture, txd } = await convertTerrainTextures(level, src, base, 9, { minSize: 0 });
+        const converted = convertPcLevel(
+            { ...level, terrain: mapTexture.terrain },
+            { template: { header: level.header, classes: new Map() }, textureFallback: 0x90003, mapTexture },
+        );
+        const [overlay, ground, floor] = parsePs2Terrain(writePs2Terrain(converted.terrain, ps2BlobFor));
+        expect(overlay!.type).toBe(0);
+        expect(overlay!.cellTexLeft.every((ref) => ref === TEX_HOLE)).toBe(true);
+        expect(ground!.visible).toContain(2);
+        expect(floor!.heights).toEqual(level.terrain[2]!.heights);
+        expect([...floor!.cellFlags.slice(0, 2)].map((flags) => flags & 0xf0)).toEqual([0x10, 0x40]);
+        expect(level.terrain[2]!.cellTexRight[0]).toBe(TEX_INVISIBLE);
+        const textures = await SrscReader.fromBytes(txd);
+        const pixel = async (ref: number) => {
+            const img = decodeTxd(await textures.readRaw(textures.find(0x40, ref & 0xffff)!));
+            return Array.from(img.rgba.subarray(0, 4));
+        };
+        expect(await pixel(floor!.cellTexLeft[0]!)).toEqual([140, 40, 35, 254]);
+        expect(await pixel(floor!.cellTexLeft[1]!)).toEqual([95, 50, 100, 254]);
+        expect(floor!.cellTexLeft[2]).toBe(ground!.cellTexLeft[2]);
+    });
+
+    it.each([
+        ['real water', 5, false, false],
+        ['lava', 6, false, false],
+        ['a water texture on the second triangle', 5, true, false],
+        ['a material that cannot be resolved', 10, false, false],
+        ['water vertex types', 8, false, true],
+    ] as const)(
+        'leaves %s on the water path even with a matching collision floor',
+        async (_, ref, mixed, waterVertex) => {
+            const level = overlayLevel();
+            const water = level.terrain[0]!;
+            water.cellTexRight[2] = ref;
+            if (!mixed) water.cellTexLeft[2] = ref;
+            if (!mixed && (ref === 5 || ref === 6)) {
+                water.cellTexLeft.fill(ref);
+                water.cellTexRight.fill(ref);
+            }
+            if (waterVertex) water.vertexFlags[0] = 1;
+            const { mapTexture } = await convertTerrainTextures(level, src, base, 9, { minSize: 0 });
+            expect(mapTexture.terrain).toBe(level.terrain);
+            if (ref === 5 && !mixed) expect(mapTexture(ref, level, water)).toBe((9 << 16) | PS2_SURDANA_WATER_TEXTURE);
+            if (ref === 6) expect(mapTexture(ref, level, water)).toBe((9 << 16) | PS2_LAVA_TEXTURE);
+        },
+    );
+
+    it('leaves a translucent overlay in place when its underlay cannot be determined', async () => {
+        const level = overlayLevel();
+        const ground = level.terrain[1]!;
+        ground.cellTexLeft[1] = TEX_HOLE;
+        ground.cellTexRight[1] = TEX_HOLE;
+        const { mapTexture } = await convertTerrainTextures(level, src, base, 9, { minSize: 0 });
+        expect(mapTexture.terrain).toBe(level.terrain);
+    });
 
     it('maps liquid textures of water layers to the native water / lava entries and converts the rest', async () => {
         const t = await convertTerrainTextures(pc, src, base, 9, { minSize: 0 });

@@ -14,7 +14,8 @@ import { type OdbClass, classFieldDefault } from './odb.ts';
 import { type PcFileSource, type PcLevel, parsePcOdbClasses, resolvePcPath } from './pc.ts';
 import { SrscReader } from './srsc.ts';
 import { CELL_FLAG_BACKSLASH, CELL_SIZE, TEX_HOLE, TEX_INVISIBLE, type TerrainLayer } from './terrain.ts';
-import { GROTTO_ICE_CONTAINER, GROTTO_ICE_TEXTURE, LAYER_TYPE_WATER, pcTerrainCellRef } from './convert.ts';
+import { LAYER_TYPE_WATER, pcTerrainCellRef } from './convert.ts';
+import { PC_GROUND_MATERIAL_CLASS, prepareFloorOverlays, type FloorTexture } from './ootfflooroverlay.ts';
 import { TXD_ENTRY_TYPE, decodeTxd } from './txd.ts';
 import { planTerrainSlots } from './terrainblob.ts';
 import type { LvlHeader } from './lvl.ts';
@@ -136,6 +137,13 @@ export function cellGradient(
 
 /** Per-cell texture choice on top of the per-texture map: a ref for this cell, or undefined for the texture's own. */
 export type TerrainCellMap = (pcRef: number, layer: TerrainLayer, cell: number) => number | undefined;
+
+type TerrainTextureMap = ((pcRef: number, pc: PcLevel, layer?: TerrainLayer) => number | null) & {
+    /** Use these layers for conversion so baked overlay textures resolve through this map. */
+    terrain: TerrainLayer[];
+    cell?: TerrainCellMap;
+    steepUnderlays?: ReadonlyMap<number, number>;
+};
 
 export interface TerrainTextureReport {
     converted: number;
@@ -332,19 +340,31 @@ export class TerrainTextureBuilder {
      * Convert every texture the level's terrain uses (most used first). Returns the synchronous `mapTexture` for
      * `ConvertOptions.mapTexture` (PC ref -> `db << 16 | id`, null when the texture could not be converted).
      */
-    async addLevel(pc: PcLevel): Promise<
-        ((pcRef: number, pc: PcLevel, layer?: TerrainLayer) => number | null) & {
-            cell?: TerrainCellMap;
-            steepUnderlays?: ReadonlyMap<number, number>;
-        }
-    > {
+    async addLevel(pc: PcLevel): Promise<TerrainTextureMap> {
         const opt = this.opt;
         const maxTextures = opt.maxTextures ?? env('DRAKAN_TERRAIN_TEX_COUNT') ?? Infinity;
         const maxSize = opt.maxSize ?? env('DRAKAN_TERRAIN_TEX_MAX') ?? 256;
         const noRef = env('DRAKAN_TERRAIN_NOREF') === 1;
+        const images = new Map<string, Promise<FloorTexture | null>>();
+        const materials = new Map<string, Promise<OdbClass | null>>();
+        const { terrain, textures } = await prepareFloorOverlays(pc.terrain, async (ref, groundOnly) => {
+            const container = containerOf(pc, ref >>> 16);
+            if (!container) return null;
+            const id = ref & 0xffff;
+            const key = `${container.toLowerCase()}#${id}`;
+            if (groundOnly) {
+                const material = await this.cached(materials, key, () => this.materialOf(container, id));
+                if (((material?.rflClass ?? material?.runtimeClass ?? 0) & 0xffff) !== PC_GROUND_MATERIAL_CLASS)
+                    return null;
+            }
+            return this.cached(images, key, async () => {
+                const image = await this.decode(container, id, key);
+                return image ? { key, image } : null;
+            });
+        });
         const uses = new Map<number, number>();
         const waterUses = new Map<number, number>();
-        for (const L of pc.terrain) {
+        for (const L of terrain) {
             const m = L.type === LAYER_TYPE_WATER ? waterUses : uses;
             for (let c = 0; c < L.cellTexLeft.length; c++) {
                 const r = pcTerrainCellRef(L, c);
@@ -366,6 +386,8 @@ export class TerrainTextureBuilder {
         for (const [r, n] of waterUses) if (!liquids.has(r)) uses.set(r, (uses.get(r) ?? 0) + n);
         const order = [...uses.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
         const keyOf = (ref: number): string | null => {
+            const texture = textures.get(ref);
+            if (texture) return texture.key;
             const c = containerOf(pc, ref >>> 16);
             return c ? `${c.toLowerCase()}#${ref & 0xffff}` : null;
         };
@@ -401,11 +423,9 @@ export class TerrainTextureBuilder {
                 made++;
                 continue;
             }
-            const img = await this.decode(containerOf(pc, ref >>> 16)!, ref & 0xffff, label);
+            const img =
+                textures.get(ref)?.image ?? (await this.decode(containerOf(pc, ref >>> 16)!, ref & 0xffff, label));
             if (!img) continue;
-            if (key === `${GROTTO_ICE_CONTAINER.toLowerCase()}#${GROTTO_ICE_TEXTURE}`) {
-                await this.bakeGrottoIce(img);
-            }
             const mean = meanColor(img.rgba);
             if (made >= maxTextures) {
                 colors.push({ ref, mean, made: false }); // over the cap: only its colour matters
@@ -444,7 +464,7 @@ export class TerrainTextureBuilder {
         const steepCount = new Map<number, number>();
         if (steepRefs.length) {
             const want = new Set(steepRefs);
-            for (const L of pc.terrain) {
+            for (const L of terrain) {
                 if (L.type === LAYER_TYPE_WATER || !L.heights) continue;
                 for (let c = 0; c < L.width * L.height; c++) {
                     const r = pcTerrainCellRef(L, c);
@@ -508,12 +528,12 @@ export class TerrainTextureBuilder {
             noRef
                 ? null
                 : ((layer?.type === LAYER_TYPE_WATER ? liquids.get(ref) : undefined) ?? level.get(ref) ?? null);
-        if (!steepLevel.size || noRef) return map;
+        if (!steepLevel.size || noRef) return Object.assign(map, { terrain });
         const cell: TerrainCellMap = (ref, layer, c) => {
             const k = layer.type === LAYER_TYPE_WATER ? undefined : steepLevel.get(ref);
             return k === undefined || cellGradient(layer, c) < steepGradient ? undefined : k;
         };
-        return Object.assign(map, { cell, steepUnderlays });
+        return Object.assign(map, { terrain, cell, steepUnderlays });
     }
 
     /**
@@ -619,23 +639,6 @@ export class TerrainTextureBuilder {
         return t.image;
     }
 
-    /** Bake the translucent ice over the snow tile used by the floor beneath it. */
-    private async bakeGrottoIce(ice: RgbaImage): Promise<void> {
-        const snow = await this.decode(
-            'Mountain World/Mountain World Common/Mountain World Common TD',
-            16,
-            'Grotto ice underlay',
-        );
-        if (!snow || snow.width !== ice.width || snow.height !== ice.height) return;
-        for (let i = 0; i < ice.rgba.length; i += 4) {
-            const alpha = ice.rgba[i + 3]! / 255;
-            for (let c = 0; c < 3; c++) {
-                ice.rgba[i + c] = Math.round(snow.rgba[i + c]! * (1 - alpha) + ice.rgba[i + c]! * alpha);
-            }
-            ice.rgba[i + 3] = 255;
-        }
-    }
-
     /**
      * Mean RGB of a texture in the target TXD (a cell ref `db << 16 | id` or a bare id): the converted ones from their
      * source pixels, the template's own entries (the fallback ground) decoded once. Null when the id is not in the TXD.
@@ -681,8 +684,7 @@ export class TerrainTextureBuilder {
 }
 
 export interface TerrainTextures {
-    /** `ConvertOptions.mapTexture` compatible. */
-    mapTexture: (pcRef: number, pc: PcLevel, layer?: TerrainLayer) => number | null;
+    mapTexture: TerrainTextureMap;
     /** The target TXD with the converted textures appended (for `TERRAIN_TXD_PATH`). */
     txd: Uint8Array;
     /** Dependency index the new refs use. */

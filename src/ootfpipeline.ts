@@ -3392,8 +3392,9 @@ export async function convertOotfLevels(
             asciiLevelTitle(opt.name ? opt.name(pc) : pcLevelName(pc.header))
                 .slice(0, 60)
                 .trim();
+        const terrain = opt.terrainDiscTextures ? pc.terrain : ((procMap ?? tex?.mapTexture)?.terrain ?? pc.terrain);
         const convertOnce = (): Ps2LevelParts =>
-            convertPcLevel(pc, {
+            convertPcLevel(terrain === pc.terrain ? pc : { ...pc, terrain }, {
                 template: { header: tplHeader, classes },
                 textureFallback: fallback,
                 resolveClass: resolverFor(pc),

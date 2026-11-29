@@ -485,13 +485,12 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
 
     // ---- terrain
     const name = opt.name ?? pcLevelName(pc.header);
-    const sourceTerrain = restoreGrottoIceFloors(pc);
-    const floors = sourceTerrain.filter((L) => L.type === 0);
+    const floors = pc.terrain.filter((L) => L.type === 0);
     const water: WaterContext = {
-        pcWater: sourceTerrain.filter((L) => L.type === LAYER_TYPE_WATER),
+        pcWater: pc.terrain.filter((L) => L.type === LAYER_TYPE_WATER),
         groundAt: (x, z, y) => terrainGroundBelow(floors, x, z, y),
     };
-    const converted = sourceTerrain.map((L) => convertLayer(L, pc, opt, report, water));
+    const converted = pc.terrain.map((L) => convertLayer(L, pc, opt, report, water));
     const terrain = linkFarWater(
         splitSteppedWater(/(?:^| - )Wartok Canyons$/i.test(name) ? joinWartokBridgeWater(converted) : converted),
         waterVisibleCells(),
@@ -530,50 +529,6 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
 interface WaterContext {
     pcWater: readonly TerrainLayer[];
     groundAt: (x: number, z: number, y: number) => number;
-}
-
-export const GROTTO_ICE_CONTAINER = 'Mountain World/Grotto/Grotto';
-export const GROTTO_ICE_TEXTURE = 5002;
-
-/** The Grotto uses water layers to paint ice over matching invisible collision floors. */
-export function restoreGrottoIceFloors(pc: Pick<PcLevel, 'path' | 'header' | 'terrain'>): TerrainLayer[] {
-    if (pc.path.replaceAll('\\', '/').toLowerCase() !== `${GROTTO_ICE_CONTAINER.toLowerCase()}.lvl`) return pc.terrain;
-    const dependency = pc.header.dependencies.find((d) => d.path.text.toLowerCase() === 'grotto');
-    if (!dependency) return pc.terrain;
-    const iceRef = (dependency.dbIndex << 16) | GROTTO_ICE_TEXTURE;
-    const layers = [...pc.terrain];
-    const iceOrHole = (ref: number): boolean => ref === iceRef || ref === TEX_HOLE;
-    const invisibleOrHole = (ref: number): boolean => ref === TEX_INVISIBLE || ref === TEX_HOLE;
-    for (const ice of pc.terrain) {
-        const floor = pc.terrain[ice.index - 1];
-        if (
-            ice.type !== LAYER_TYPE_WATER ||
-            !ice.cellTexLeft.every(iceOrHole) ||
-            !ice.cellTexRight.every(iceOrHole) ||
-            !hasWaterTriangle(ice) ||
-            floor?.type !== 0 ||
-            floor.originX !== ice.originX ||
-            floor.originZ !== ice.originZ ||
-            floor.width !== ice.width ||
-            floor.height !== ice.height ||
-            !floor.heights.every((height, vertex) => height === ice.heights[vertex]) ||
-            !floor.cellTexLeft.every(invisibleOrHole) ||
-            !floor.cellTexRight.every(invisibleOrHole)
-        )
-            continue;
-
-        // The solid layer keeps its triangle diagonals and collision, including where the ice was only half a cell.
-        const paint = (floorRefs: Uint32Array, iceRefs: Uint32Array): Uint32Array =>
-            floorRefs.map((ref, cell) => (ref === TEX_INVISIBLE && iceRefs[cell] === iceRef ? iceRef : ref));
-        layers[floor.index] = {
-            ...floor,
-            cellTexLeft: paint(floor.cellTexLeft, ice.cellTexLeft),
-            cellTexRight: paint(floor.cellTexRight, ice.cellTexRight),
-        };
-        // Keep the index used by visibility links. The empty layer has neither a water draw nor collision.
-        layers[ice.index] = inertWaterLayer(ice);
-    }
-    return layers;
 }
 
 function convertLayer(

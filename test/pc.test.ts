@@ -617,41 +617,6 @@ describe('PC -> PS2 conversion', () => {
         expect(conv.cellFlags[0]! & 0xf0).toBe(0);
     });
 
-    it('draws Grotto ice along its sloping collision floor and keeps partial holes', async () => {
-        const { pc, h, classes } = await fixture();
-        pc.path = 'Mountain World/Grotto/grotto.lvl';
-        pc.header.dependencies.push({ dbIndex: 2, zero: 0, path: { text: 'Grotto', raw: new Uint8Array() } });
-        const collision = pc.terrain[0]!;
-        collision.cellTexLeft.fill(TEX_INVISIBLE);
-        collision.cellTexRight.fill(TEX_INVISIBLE);
-        collision.cellTexLeft[1] = TEX_HOLE;
-        collision.visible = [0, 1];
-        const iceRef = 0x0002138a;
-        const ice = {
-            ...collision,
-            index: 1,
-            id: 8,
-            type: 2,
-            cellTexLeft: collision.cellTexLeft.map((ref, cell) => (cell < 2 ? TEX_HOLE : iceRef)),
-            cellTexRight: collision.cellTexRight.map(() => iceRef),
-        };
-        pc.terrain.push(ice);
-        const mappedIce = 0x00094700;
-        const converted = convertPcLevel(pc, {
-            template: { header: h, classes },
-            textureFallback: 0x00090042,
-            mapTexture: (ref) => (ref === iceRef ? mappedIce : null),
-        });
-        const [floor, overlay] = parsePs2Terrain(writePs2Terrain(converted.terrain, ps2BlobFor));
-        expect(floor!.heights).toEqual(collision.heights);
-        expect(floor!.visible).toEqual([0, 1]);
-        expect([...floor!.cellTexLeft.slice(0, 2)]).toEqual([mappedIce, mappedIce]);
-        expect([...floor!.cellFlags.slice(0, 2)].map((f) => f & 0xf0)).toEqual([0x10, 0x40]);
-        expect(overlay!.type).toBe(0);
-        expect(overlay!.cellTexLeft.every((ref) => ref === TEX_HOLE)).toBe(true);
-        expect(collision.cellTexRight[0]).toBe(TEX_INVISIBLE);
-    });
-
     it('moves water vertex kinds into the PS2 water range and clears them on other layers', async () => {
         const { pc, h, classes } = await fixture();
         const floor = pc.terrain[0]!;
