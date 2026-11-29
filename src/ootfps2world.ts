@@ -3,7 +3,7 @@
  * 2026-11-17/ootf-world-surveys.md): building, rock and wood textures of level geometry and placed architecture
  * (`WORLD_TEXTURE_SUBSTITUTIONS`, high and medium confidence rows; the disc ships remodelled copies of many OotF kits and
  * their textures are the disc's own choice for that surface) and ground families of the containers that had none
- * (`WORLD_TERRAIN_FAMILIES`: Islands World, Volcanic, Rift World, plus the Mountain World block floor and Grotto snow).
+ * (`WORLD_TERRAIN_FAMILIES`: Islands World, Volcanic, Rift World, plus the Mountain World block floor).
  * Names and ids only, no game data. Both lists are part of the default tables in ootfps2tex.ts.
  */
 
@@ -571,13 +571,6 @@ export const WORLD_TERRAIN_FAMILIES: readonly Ps2TerrainFamily[] = [
         ids: [...range(20, 25), 28, 31, 32, 34, 36, ...range(54, 57), 62, 65],
         ps2: 573,
         why: 'Drakan 2 "Plain Brown" (tiling 2), smooth brown earth; note the OotF tiles carry a 25 hp/s damage material that the conversion already drops.',
-    },
-    {
-        label: 'Snow (Grotto)',
-        container: 'Mountain World/Grotto/Grotto',
-        ids: [5002],
-        ps2: 563,
-        why: 'Drakan 2 "Blue Snow", as the Mountain World snow family.',
     },
     {
         label: 'Stone block floor (Mountain World)',

@@ -14,7 +14,7 @@ import { type OdbClass, classFieldDefault } from './odb.ts';
 import { type PcFileSource, type PcLevel, parsePcOdbClasses, resolvePcPath } from './pc.ts';
 import { SrscReader } from './srsc.ts';
 import { CELL_FLAG_BACKSLASH, CELL_SIZE, TEX_HOLE, TEX_INVISIBLE, type TerrainLayer } from './terrain.ts';
-import { LAYER_TYPE_WATER, pcTerrainCellRef } from './convert.ts';
+import { GROTTO_ICE_CONTAINER, GROTTO_ICE_TEXTURE, LAYER_TYPE_WATER, pcTerrainCellRef } from './convert.ts';
 import { TXD_ENTRY_TYPE, decodeTxd } from './txd.ts';
 import { planTerrainSlots } from './terrainblob.ts';
 import type { LvlHeader } from './lvl.ts';
@@ -403,6 +403,9 @@ export class TerrainTextureBuilder {
             }
             const img = await this.decode(containerOf(pc, ref >>> 16)!, ref & 0xffff, label);
             if (!img) continue;
+            if (key === `${GROTTO_ICE_CONTAINER.toLowerCase()}#${GROTTO_ICE_TEXTURE}`) {
+                await this.bakeGrottoIce(img);
+            }
             const mean = meanColor(img.rgba);
             if (made >= maxTextures) {
                 colors.push({ ref, mean, made: false }); // over the cap: only its colour matters
@@ -614,6 +617,23 @@ export class TerrainTextureBuilder {
             return null;
         }
         return t.image;
+    }
+
+    /** Bake the translucent ice over the snow tile used by the floor beneath it. */
+    private async bakeGrottoIce(ice: RgbaImage): Promise<void> {
+        const snow = await this.decode(
+            'Mountain World/Mountain World Common/Mountain World Common TD',
+            16,
+            'Grotto ice underlay',
+        );
+        if (!snow || snow.width !== ice.width || snow.height !== ice.height) return;
+        for (let i = 0; i < ice.rgba.length; i += 4) {
+            const alpha = ice.rgba[i + 3]! / 255;
+            for (let c = 0; c < 3; c++) {
+                ice.rgba[i + c] = Math.round(snow.rgba[i + c]! * (1 - alpha) + ice.rgba[i + c]! * alpha);
+            }
+            ice.rgba[i + 3] = 255;
+        }
     }
 
     /**
