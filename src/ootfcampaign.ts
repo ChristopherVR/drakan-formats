@@ -99,7 +99,8 @@ export const CAMPAIGN_TITLE_MAX = 60;
  * Length of the three Intro sequences ("Intro 1", "Intro 2", "Intro 3": 14.51 + 10.24 + 16.39 s, the time of each one's last
  * message to the next scene or the Gui Trigger) plus a short margin. The rendered Intro shows the end of Intro 3 at 41.2 s of engine
  * time; the PC level ends there, with the Gui Trigger. A longer timer (it was 44 s) left the wide owl shot standing for 2.8 s
- * after the last scene, which reads as a freeze before the next level loads.
+ * after the last scene, which reads as a freeze before the next level loads. "Intro 3" itself sends the exit this Timer's
+ * message at its GUI trigger time (ootfpipeline.ts `guiEndScenes`), so a skipped Intro ends at once; the Timer is the fallback.
  */
 export const INTRO_SECONDS = 41.4;
 /** The Book's backstory scene plays unless OOTF_BOOK_SCENE=0 (then the level is a 28 s empty stop). */
@@ -775,6 +776,8 @@ export interface ApplyExitsResult {
     detectors: number;
     /** Timers added for cut-scene levels. */
     timers: number;
+    /** Object ids of the exits those Timers fire (the Intro hand-over, the Book's exit). */
+    timedExits: number[];
     warnings: string[];
 }
 
@@ -843,7 +846,15 @@ export function applyCampaignExits(
     plan: CampaignPlan,
     ctx: ApplyExitsContext,
 ): ApplyExitsResult {
-    const res: ApplyExitsResult = { rewritten: 0, added: 0, external: 0, detectors: 0, timers: 0, warnings: [] };
+    const res: ApplyExitsResult = {
+        rewritten: 0,
+        added: 0,
+        external: 0,
+        detectors: 0,
+        timers: 0,
+        timedExits: [],
+        warnings: [],
+    };
     const converted = new Set(list.objects.map((o) => o.id)); // objects added below take ids above every PC id and must not be mistaken for one
     for (const e of level.exits) {
         if (!e.destTitle) {
@@ -994,6 +1005,7 @@ export function applyCampaignExits(
                 ]);
                 tm.links = [exitObj.id];
                 res.timers++;
+                res.timedExits.push(exitObj.id);
             }
         }
     }

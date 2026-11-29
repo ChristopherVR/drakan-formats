@@ -594,6 +594,11 @@ export interface EndMessage {
     message: number;
     /** Actor name in the sequence (for the editor's lists). */
     name: string;
+    /**
+     * Scene time to send it at, when the PC scene names one (the Intro's "Intro 3" ends the level with its GUI trigger at
+     * 16.39 s). Never earlier than the scene's last action, so it stays the last thing a skip runs.
+     */
+    time?: number;
 }
 
 /**
@@ -606,7 +611,7 @@ export function addEndMessages(actors: SsdActor[], messages: readonly EndMessage
     for (const a of actors) for (const x of parseActions(a) ?? []) end = Math.max(end, x.time);
     let added = 0;
     for (const m of messages) {
-        const j = joinActions([newActionBytes(7, end, { message: m.message, param: 0 })]);
+        const j = joinActions([newActionBytes(7, Math.max(end, m.time ?? 0), { message: m.message, param: 0 })]);
         actors.push({
             name: m.name,
             slot: actors.reduce((s, a) => Math.max(s, a.slot + 1), 1),

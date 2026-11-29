@@ -358,6 +358,54 @@ function autoPlayEndMessages(pc: PcLevel, idMap: ReadonlyMap<number, number>): E
     }
     return out;
 }
+/** PC "GUI Builder" (engine class 141): the Intro's last scene sends it a message, which on the PC ends the Intro. */
+const GUI_BUILDER_RFL = 141;
+/**
+ * The converted scenes of `pc` that end the level on the PC by a message to its GUI Builder ("Intro 3" at 16.39 s), with the
+ * time of that message. A cut-scene level whose exit a Timer fires (the Intro) has them send the exit its Timer's message
+ * there instead, so a skipped scene ends the level at once (issue 25: skipping the owl shot left the landscape standing until
+ * the 41.4 s Timer, about half a minute).
+ */
+async function guiEndScenes(
+    pc: PcLevel,
+    src: PcFileSource,
+    seqIds: ReadonlyMap<string, number>,
+): Promise<{ id: number; time: number }[]> {
+    const gui = new Set(
+        pc.list.objects
+            .filter((o) => pc.classes.get(o.dbIndex)?.get(o.classId)?.rflClass === GUI_BUILDER_RFL)
+            .map((o) => o.id),
+    );
+    if (!gui.size) return [];
+    const out: { id: number; time: number }[] = [];
+    const readers = new Map<string, SrscReader | null>();
+    const prefix = `${pc.path}|`;
+    for (const [key, id] of seqIds) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length);
+        const bar = rest.lastIndexOf('|');
+        const ow = rest.slice(0, bar);
+        const ref = Number(rest.slice(bar + 1));
+        if (!readers.has(ow)) {
+            const bytes = await src.read(`${ow}.ssd`);
+            readers.set(ow, bytes ? await SrscReader.fromBytes(bytes) : null);
+        }
+        const reader = readers.get(ow);
+        const e = reader?.entries.find((x) => x.type === SSD_SEQUENCE && x.id === (ref & 0xffff));
+        if (!reader || !e) continue;
+        let seq: PcSequence;
+        try {
+            seq = parsePcSequence(e.id, e.sub, (await reader.read(e)).data);
+        } catch {
+            continue; // reported by the sequence stage
+        }
+        const times = seq.actors
+            .filter((a) => gui.has(a.objectId))
+            .flatMap((a) => a.actions.filter((x) => x.type === 7).map((x) => x.time));
+        if (times.length) out.push({ id, time: Math.max(...times) });
+    }
+    return out;
+}
 /**
  * Adds end messages to the converted sequence `id` in the pack's SSD files (the exit relay's last scene, ootfexitseq.ts).
  * False when the sequence is not there exactly once or does not parse.
@@ -4227,6 +4275,23 @@ export async function convertOotfLevels(
                     },
                 });
                 for (const w of r.warnings) res.warnings.push(w);
+                // A Timer-fired exit of a level whose scenes end it on the PC (the Intro's GUI trigger): those scenes take
+                // the exit themselves, watched or skipped; the Timer stays as the fallback (the Book does this by its own scene).
+                if (r.timedExits.length && !isAutoPlayLevel(pc)) {
+                    for (const end of await guiEndScenes(pc, src, seqIds)) {
+                        const messages = r.timedExits.map((ref) => ({
+                            ref,
+                            message: EXIT_TIMER_MESSAGE,
+                            name: 'Level Exit',
+                            time: end.time,
+                        }));
+                        if (rewriteSceneEnd(ssdFiles, end.id, messages))
+                            console.warn(
+                                `exits ${title}: scene ${end.id} takes the exit at ${end.time.toFixed(2)} s (watched or skipped)`,
+                            );
+                        else res.warnings.push(`exits ${title}: scene ${end.id} not found to take the exit`);
+                    }
+                }
                 // The PC transitions' exit / entrance scenes (the walk down the church stair): the rewrite above gave the exits
                 // fresh bodies, so name the converted sequences on them again.
                 // The PC transitions' exit / entrance scenes (the walk down the church stair): relayed through a Stomp Player and a

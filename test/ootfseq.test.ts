@@ -688,6 +688,36 @@ describe('ootfseq', () => {
         expect(parseSequence(0, 0, plain.entries.find((e) => e.type === 0x311)!.data)!.actors).toHaveLength(2);
     });
 
+    it('sends an end message at the PC time of a dropped last action, which becomes the scene end a skip runs to', async () => {
+        // "Intro 3": the GUI trigger at 16.39 s ends the PC level, but the GUI Builder is not converted, so the converted
+        // scene's last action is earlier; the exit message keeps the PC time (watched) and is the last action (skipped).
+        const bytes = w(
+            str('Intro 3'),
+            u32(126),
+            u32(0),
+            u32(3),
+            u32(2),
+            actor('cAMERA', 1, 2416, [act(5, 0, [...u32(0)]), act(0, 13.89, new Array(36).fill(0))]),
+            actor('Gui Trigger', 1, 2740, [act(7, 16.39, [...u32(0), ...u32(0)])]),
+        );
+        const result = await convertPcSequences(stub(bytes), {
+            maps: { objectIdMap: new Map([[2416, 10]]) },
+            endMessages: [{ ref: 3001, message: 0x1005, name: 'Level Exit', time: 16.39 }],
+            usedIds: new Set(),
+        });
+        const seq = parseSequence(0, 0, result.entries.find((e) => e.type === 0x311)!.data)!;
+        expect(seq.actors.map((a) => [a.name, a.ref])).toEqual([
+            ['cAMERA', 10],
+            ['Level Exit', 3001],
+        ]);
+        const exit = parseActions(seq.actors[1]!)!;
+        expect(exit.map((x) => [x.type, Math.round(x.time * 100) / 100, x.fields[0]!.value])).toEqual([
+            [7, 16.39, 0x1005],
+        ]);
+        const end = Math.max(...seq.actors.flatMap((a) => parseActions(a)!.map((x) => x.time)));
+        expect(Math.round(end * 100) / 100).toBe(16.39);
+    });
+
     it('sets the lip-sync bit on the speech of lip-synced actors only', async () => {
         const speech = act(3, 1, [...u32(0x13f), ...f32(6.2), ...u16(10000), ...u16(0x10)]);
         const step = act(3, 2, [...u32(0x7d), ...f32(0.3), ...u16(6000), ...u16(0)]);
