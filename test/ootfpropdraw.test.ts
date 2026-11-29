@@ -21,6 +21,7 @@ describe('native generic-prop draw requirements', () => {
                     target(19, { id: 45, db: 0 }), // a door
                     target(29, { id: 47, db: 0 }), // a native pressure plate: the disc's two carry the draw list
                     target(95, { id: 48, db: 0 }), // the arrow in flight
+                    target(37, { id: 50, db: 0 }), // the rigid model of a turret, such as Crystal Magic
                     target(39, { id: 49, db: 0 }), // the quiver in the inventory
                     target(60, { id: 46, db: 0 }), // an effect (weapon blur): native ones have none
                     target(14, { id: 43, db: 0 }), // no weapon-class extension
@@ -30,11 +31,12 @@ describe('native generic-prop draw requirements', () => {
             },
             resolve,
         );
-        expect(local.requireDisplayList.mock.calls).toEqual([[40], [42], [45], [47], [48]]);
+        expect(local.requireDisplayList.mock.calls).toEqual([[40], [42], [45], [47], [48], [50]]);
         expect(host.requireDisplayList.mock.calls).toEqual([[41]]);
         expect(resolve.mock.calls).toEqual([
             ['RESOURES.ODB', 0],
             ['NPCS.ODB', 1],
+            ['RESOURES.ODB', 0],
             ['RESOURES.ODB', 0],
             ['RESOURES.ODB', 0],
             ['RESOURES.ODB', 0],
