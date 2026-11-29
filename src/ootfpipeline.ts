@@ -2244,7 +2244,7 @@ export async function convertOotfLevels(
                             : null;
                     },
                     (target, fieldName, key, ref) => {
-                        // A melee weapon's special attack must name a generator; a PC ring effect takes Drakan 2's.
+                        // The native weapon needs a generator even when the PC effect has no direct PS2 mapping.
                         const source = sourceByKey.get(key);
                         const ow = source && ownerOf.get(source);
                         const container = ow && builder.resolveContainer(ow, ref >>> 16);
@@ -2253,7 +2253,7 @@ export async function convertOotfLevels(
                         return hit
                             ? {
                                   ref: hit.ref,
-                                  note: `PC special attack "${pc?.name.trim()}" is not a generator (the PS2 weapon spawns it without its wielder, so it hurts nobody); Drakan 2's "${hit.generator}" stands in`,
+                                  note: `PC special attack "${pc?.name.trim()}" uses Drakan 2's "${hit.generator}" to spawn its effect`,
                               }
                             : null;
                     },

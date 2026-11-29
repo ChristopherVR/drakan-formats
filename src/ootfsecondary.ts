@@ -1,11 +1,13 @@
 import type { OdbClass } from './odb.ts';
 import type { Ps2OdbIn, Synthesized } from './ootfclass.ts';
+import type { SaveWeaponCharges } from './saverevisions.ts';
 
 /** Engine id of a melee weapon on both platforms (its special attack is the `Secondary Attack Object`). */
 export const MELEE_WEAPON_RFL = 14;
 
 /** The melee weapon field that names what the special attack (Circle, right click) spawns. */
 export const SECONDARY_FIELD = 'Secondary Attack Object';
+const SECONDARY_CHARGES_FIELD = '# of Secondary Charges';
 
 /** Engine id of an Object Generator: the only kind of class a Drakan 2 weapon's special attack names. */
 export const GENERATOR_RFL = 63;
@@ -17,9 +19,8 @@ export const GENERATOR_RFL = 63;
  * ring effect itself ("Fire Crystal FX", engine 90); spawned directly by the PS2 weapon, the ring runs out and burns
  * the ground but hurts nobody (journal 2026-11-27/ootf-flame-sword-special.md). "!! Fire Ring Gen !!" is the special
  * of Drakan 2's Flamestrike: it spawns "!! Rynn's Fire Ring !!", the same engine with the same damage, speed and life.
- * A frost or ice effect (the multiplayer "FrostAxe 2ndary") takes the disc's ice ring instead, so a frost weapon never
- * casts fire. The first row whose `element` matches the PC effect's name (null matches any) decides: its first generator
- * the weapon's ODB holds, else the converted reference is kept.
+ * Frost and ice rings use the native ice ring. Ice shields and lightning charges use the corresponding Ice Blade and
+ * Lightning Blade generators. The first matching row supplies the first generator available in the weapon's ODB.
  */
 export interface SecondaryStandIn {
     readonly element: RegExp | null;
@@ -33,14 +34,15 @@ export const SECONDARY_STAND_INS: ReadonlyMap<number, readonly SecondaryStandIn[
             { element: null, generators: ['!! Fire Ring Gen !!'] },
         ],
     ],
+    [96, [{ element: null, generators: ['!! Lightning Secondary Gen !!'] }]],
+    [119, [{ element: null, generators: ['!! Frost Secondary Gen !!'] }]],
 ]);
 
 /**
  * The PS2 reference a converted melee weapon's special attack takes when the PC one names an effect that is not a
  * generator: the native generator named by `SECONDARY_STAND_INS` for the effect's engine id. Only within the weapon's own
  * ODB, so the native reference keeps its meaning (class references are relative to the owning ODB's dependency list).
- * Null when the field is not the special attack, the PC effect is a generator or not listed, or the generator is
- * missing (the converted reference is kept).
+ * Null leaves ordinary class relocation in charge when the field, effect engine, or generator has no entry here.
  */
 export function secondaryStandIn(
     target: Pick<Synthesized, 'rfl' | 'file'>,
@@ -67,4 +69,21 @@ export function secondaryStandIn(
         return null; // the first matching row decides: a frost effect never falls through to the fire ring
     }
     return null;
+}
+
+/** Saved melee weapons in Resources use the converted schema's field index for their instance overrides. */
+export function saveWeaponChargeDefaults(
+    classes: readonly Pick<Synthesized, 'rfl' | 'file' | 'classId' | 'cls'>[],
+): SaveWeaponCharges[] {
+    const weapons: SaveWeaponCharges[] = [];
+    for (const { rfl, file, classId, cls } of classes) {
+        if (rfl !== MELEE_WEAPON_RFL || file !== 'RESOURES.ODB' || !cls.fields || !cls.data) continue;
+        const secondary = cls.fields.findIndex((field) => field.name === SECONDARY_FIELD);
+        const field = cls.fields.findIndex((field) => field.name === SECONDARY_CHARGES_FIELD);
+        const charges = cls.data[field];
+        if (cls.data[secondary] && charges !== undefined && charges <= 0x7fffffff) {
+            weapons.push({ classId, field, charges });
+        }
+    }
+    return weapons.sort((a, b) => a.classId - b.classId);
 }

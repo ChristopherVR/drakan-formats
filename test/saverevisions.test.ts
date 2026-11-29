@@ -11,6 +11,7 @@ import {
     formatSaveReclassedObjects,
     formatSaveResetTogglers,
     formatSaveRestoredNpcWeapon,
+    formatSaveRestoredWeaponCharges,
     planSaveRevisions,
     readSaveRevisions,
     reclassTarget,
@@ -74,6 +75,7 @@ describe('save revisions', () => {
             resetTogglers: [],
             reclassed: [],
             restoredNpcWeapons: [],
+            restoredWeaponCharges: [],
         });
         // the next rebuild changes nothing a save names: same revision, same lines
         const again = planSaveRevisions(first.revisions, true, new Map([[RV, [3353]]]), [swap]);
@@ -171,6 +173,22 @@ save_reclassed_objects = ["1 | ${GM} | 2676 | 3f8 8ac", "1 | ${GM} | 0 | 3f8 8ac
         expect(rule).toBe(`7 | ${RV} | 1399 | c19 48f9`);
         const stored = readSaveRevisions(`save_revision = 7\nsave_restored_npc_weapons = ["${rule}"]`);
         expect(stored.restoredNpcWeapons).toEqual([{ ...weapon, revision: 7 }]);
+        expect(plan(stored)).toEqual({ revisions, bumped: false });
+    });
+
+    it('opens one revision for missing weapon charges and preserves it on rebuild', () => {
+        const weapon = { classId: 0x448a, field: 33, charges: 5 };
+        const previous = readSaveRevisions('save_revision = 7\n');
+        const plan = (history: typeof previous) =>
+            planSaveRevisions(history, true, new Map(), [], [], new Map(), new Map(), [], [], [weapon]);
+        const { revisions, bumped } = plan(previous);
+        expect({ revision: revisions.revision, bumped }).toEqual({ revision: 8, bumped: true });
+        const rule = formatSaveRestoredWeaponCharges(revisions.restoredWeaponCharges[0]!);
+        expect(rule).toBe('8 | * | 448a 33 5');
+        const stored = readSaveRevisions(
+            `save_revision = 8\nsave_restored_weapon_charges = ["${rule}", "9 | * | 448a 33 5", "8 | * | 448a 33 -1"]`,
+        );
+        expect(stored.restoredWeaponCharges).toEqual([{ ...weapon, revision: 8 }]);
         expect(plan(stored)).toEqual({ revisions, bumped: false });
     });
 

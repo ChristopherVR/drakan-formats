@@ -88,6 +88,16 @@ export interface SaveRestoredNpcWeapon extends SaveNpcWeapon {
     revision: number;
 }
 
+export interface SaveWeaponCharges {
+    classId: number;
+    field: number;
+    charges: number;
+}
+
+export interface SaveRestoredWeaponCharges extends SaveWeaponCharges {
+    revision: number;
+}
+
 export interface SaveRevisions {
     revision: number;
     added: SaveAddedObjects[];
@@ -96,6 +106,7 @@ export interface SaveRevisions {
     resetTogglers: SaveResetTogglers[];
     reclassed: SaveReclassedObjects[];
     restoredNpcWeapons: SaveRestoredNpcWeapon[];
+    restoredWeaponCharges: SaveRestoredWeaponCharges[];
 }
 
 export const NO_SAVE_REVISIONS: SaveRevisions = {
@@ -106,6 +117,7 @@ export const NO_SAVE_REVISIONS: SaveRevisions = {
     resetTogglers: [],
     reclassed: [],
     restoredNpcWeapons: [],
+    restoredWeaponCharges: [],
 };
 
 const hex = (n: number): string => n.toString(16);
@@ -132,6 +144,10 @@ export function formatSaveReclassedObjects(r: SaveReclassedObjects): string {
 
 export function formatSaveRestoredNpcWeapon(r: SaveRestoredNpcWeapon): string {
     return `${r.revision} | ${r.level} | ${r.id} | ${hex(r.npcClass)} ${hex(r.weaponClass)}`;
+}
+
+export function formatSaveRestoredWeaponCharges(r: SaveRestoredWeaponCharges): string {
+    return `${r.revision} | * | ${hex(r.classId)} ${r.field} ${r.charges}`;
 }
 
 /**
@@ -281,7 +297,18 @@ export function readSaveRevisions(manifest: string): SaveRevisions {
         const weaponClass = parseInt(match[2]!, 16);
         if (npcClass && weaponClass) restoredNpcWeapons.push({ revision: rev, level, id, npcClass, weaponClass });
     }
-    return { revision, added, replaced, relinked, resetTogglers, reclassed, restoredNpcWeapons };
+    const restoredWeaponCharges: SaveRestoredWeaponCharges[] = [];
+    for (const line of tomlStrings(manifest, 'save_restored_weapon_charges')) {
+        const parts = /^\s*(\d+)\s*\|\s*\*\s*\|\s*([0-9a-f]{1,4})\s+(\d+)\s+(\d+)\s*$/i.exec(line);
+        if (!parts) continue;
+        const rev = Number(parts[1]);
+        const classId = parseInt(parts[2]!, 16);
+        const field = Number(parts[3]);
+        const charges = Number(parts[4]);
+        if (rev > 0 && rev <= revision && classId && field <= 0xffff && charges <= 0x7fffffff)
+            restoredWeaponCharges.push({ revision: rev, classId, field, charges });
+    }
+    return { revision, added, replaced, relinked, resetTogglers, reclassed, restoredNpcWeapons, restoredWeaponCharges };
 }
 
 /** Level object ids (`obj|<level path>|<id>` layout keys) of `next` that `base` does not have, by level path. */
@@ -321,6 +348,7 @@ export function planSaveRevisions(
     requires: ReadonlyMap<string, number> = new Map(),
     reclasses: readonly SaveReclass[] = [],
     npcWeapons: readonly SaveNpcWeapon[] = [],
+    weaponCharges: readonly SaveWeaponCharges[] = [],
 ): SaveRevisionPlan {
     if (!kept) return { revisions: NO_SAVE_REVISIONS, bumped: false };
     const next = previous.revision + 1;
@@ -377,13 +405,19 @@ export function planSaveRevisions(
             )
         )
             restoredNpcWeapons.push({ ...weapon, revision: next });
+    const restoredWeaponCharges = previous.restoredWeaponCharges.map((r) => ({ ...r }));
+    for (const weapon of weaponCharges) {
+        if (!restoredWeaponCharges.some((r) => r.classId === weapon.classId))
+            restoredWeaponCharges.push({ ...weapon, revision: next });
+    }
     const bumped =
         added.some((a) => a.revision === next) ||
         replaced.some((r) => r.revision === next) ||
         relinked.some((r) => r.revision === next) ||
         resetTogglers.some((t) => t.revision === next) ||
         reclassed.some((r) => r.revision === next) ||
-        restoredNpcWeapons.some((r) => r.revision === next);
+        restoredNpcWeapons.some((r) => r.revision === next) ||
+        restoredWeaponCharges.some((r) => r.revision === next);
     return {
         revisions: {
             revision: bumped ? next : previous.revision,
@@ -393,6 +427,7 @@ export function planSaveRevisions(
             resetTogglers,
             reclassed,
             restoredNpcWeapons,
+            restoredWeaponCharges,
         },
         bumped,
     };

@@ -39,6 +39,7 @@ export * from './ootfsoundswaps.ts';
 export * from './ootfexitseq.ts';
 export * from './ootfpush.ts';
 export * from './ootfclass.ts';
+export { saveWeaponChargeDefaults } from './ootfsecondary.ts';
 export * from './ootfcoverage.ts';
 export * from './ootfanim.ts';
 export * from './skeleton.ts';

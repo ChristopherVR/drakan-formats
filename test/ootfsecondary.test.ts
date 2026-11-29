@@ -16,7 +16,8 @@ const resources: Ps2OdbIn = {
         [15570, generator(15570, '!! Fire Secondary Gen !!')],
         [16497, generator(16497, '!! Fire Ring Gen !!')],
         [16501, generator(16501, "!! Rynn's Ice Ring Gen !!")],
-        [15580, generator(15580, '!! Frost Secondary Gen !!')],
+        [15568, generator(15568, '!! Frost Secondary Gen !!')],
+        [15567, generator(15567, '!! Lightning Secondary Gen !!')],
     ]),
 };
 const sword = { rfl: 14, file: 'RESOURES.ODB' };
@@ -73,55 +74,80 @@ describe('OotF melee weapon special attack', () => {
         expect(SECONDARY_STAND_INS.has(GENERATOR_RFL)).toBe(false);
     });
 
-    it('replaces a resolved special-attack reference while relocating class defaults', () => {
-        const pc: OdbClass = {
-            id: 7,
-            name: 'Flame Sword',
-            group: 1,
-            rflClass: 14,
-            runtimeClass: 0x1000e,
-            model: null,
-            fields: [
-                { name: SECONDARY_FIELD, type: 0x2003 },
-                { name: 'Special Effect', type: 0x4003 },
-            ],
-            data: [0x20c07, 0x20c07],
-        };
-        const s = {
-            pcKeys: ['pc:7'],
-            name: 'Flame Sword',
-            file: 'RESOURES.ODB',
-            dbIndex: 3,
-            classId: 17843,
-            group: 1,
-            rfl: 14,
-            cls: { ...pc, id: 17843, data: [0, 0] },
-            record: buildPlainClassRecord({
-                name: 'Flame Sword',
+    it.each([
+        { effect: 'Fire Crystal FX', engine: 90, source: 0x20c07, target: 0x20c07, expected: 16497 },
+        { effect: 'Ice Shield FX', engine: 119, source: 0x20f05, target: null, expected: 15568 },
+        { effect: 'Lightning Crystal FX (For Knight)', engine: 96, source: 0x212c7, target: null, expected: 15567 },
+        { effect: 'No special attack', engine: 119, source: 0, target: null, expected: 0 },
+    ])(
+        'writes the weapon generator for $effect while relocating class defaults',
+        ({ effect, engine, source, target, expected }) => {
+            const pc: OdbClass = {
+                id: 7,
+                name: 'PC weapon',
+                group: 1,
+                rflClass: 14,
+                runtimeClass: 0x1000e,
+                model: null,
+                fields: [
+                    { name: SECONDARY_FIELD, type: 3 },
+                    { name: 'Special Effect', type: 0x4003 },
+                ],
+                data: [source, 0x20c08],
+            };
+            const s: ClassPlan['synthesized'][number] = {
+                pcKeys: ['pc:7'],
+                name: pc.name,
+                file: 'RESOURES.ODB',
+                dbIndex: 3,
+                classId: 17843,
                 group: 1,
                 rfl: 14,
-                icon: 0,
-                fieldCount: 2,
-                data: [0, 0],
-            }),
-            copied: [],
-            skipped: [],
-        } as unknown as ClassPlan['synthesized'][number];
-        const plan = { synthesized: [s] } as unknown as ClassPlan;
-        const warnings = relocateClassDefaultReferences(
-            plan,
-            () => pc,
-            () => 0x20c07,
-            undefined,
-            undefined,
-            undefined,
-            (target, fieldName) => {
-                const hit = secondaryStandIn(target, fieldName, { rflClass: 90 }, [resources]);
-                return hit ? { ref: hit.ref, note: hit.generator } : null;
-            },
-        );
-        expect(s.cls.data).toEqual([16497, 0x20c07]);
-        expect(parseClassBody(splitClassRecord(s.record).body)?.data).toEqual([16497, 0x20c07]);
-        expect(warnings).toEqual([`class Flame Sword: ${SECONDARY_FIELD}: !! Fire Ring Gen !!`]);
-    });
+                template: { dbIndex: 3, classId: 8260, name: 'Ice Blade' },
+                cls: {
+                    ...pc,
+                    id: 17843,
+                    fields: [
+                        { name: SECONDARY_FIELD, type: 0x2003 },
+                        { name: 'Special Effect', type: 0x4003 },
+                    ],
+                    data: [0, 0],
+                },
+                record: buildPlainClassRecord({
+                    name: pc.name,
+                    group: 1,
+                    rfl: 14,
+                    icon: 0,
+                    fieldCount: 2,
+                    data: [0, 0],
+                }),
+                copied: [],
+                skipped: [],
+                coverage: 1,
+            };
+            const plan: ClassPlan = {
+                synthesized: [s],
+                mapped: new Map(),
+                unsupported: new Map(),
+                resolve: () => null,
+            };
+            const warnings = relocateClassDefaultReferences(
+                plan,
+                () => pc,
+                (_key, ref) => (ref === source ? target : ref),
+                undefined,
+                undefined,
+                undefined,
+                (target, fieldName) => {
+                    const hit = secondaryStandIn(target, fieldName, { rflClass: engine, name: effect }, [resources]);
+                    return hit ? { ref: hit.ref, note: hit.generator } : null;
+                },
+            );
+            expect(s.cls.data).toEqual([expected, 0x20c08]);
+            expect(parseClassBody(splitClassRecord(s.record).body)?.data).toEqual([expected, 0x20c08]);
+            expect(warnings).toEqual(
+                expected ? [`class ${pc.name}: ${SECONDARY_FIELD}: ${resources.classes.get(expected)?.name}`] : [],
+            );
+        },
+    );
 });
