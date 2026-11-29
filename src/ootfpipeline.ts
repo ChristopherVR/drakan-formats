@@ -234,7 +234,7 @@ import { readPs2Neutral, type PcModel } from './ootfmodel.ts';
 import { heldItemRecords, type HeldItemRecords } from './ootfdisplaylist.ts';
 import { TXD_ENTRY_TYPE } from './txd.ts';
 import type { DiscModelSource } from './ootfassets.ts';
-import { ownModelClasses } from './ootfownmodel.ts';
+import { ownModelClasses, ROPE_RFL } from './ootfownmodel.ts';
 import { REFERENCE_ENGINES, deliberateOmission, pcParamAlias } from './ootfcoverage.ts';
 import { loadPcLevel, parsePcOdbClasses, pcLevelName, resolvePcPath, type PcFileSource, type PcLevel } from './pc.ts';
 import {
@@ -1661,11 +1661,32 @@ export async function convertOotfLevels(
     }
     /** Static models appended to a template ODB's own MOD / TXD (no skinned models), by ODB stem. */
     const crossBuilders = new Map<string, OotfAssetBuilder>();
-    const sig = (c: OdbClass): string => {
+    const classDefaultsKey = (c: OdbClass): string => {
         const owner = ownerOf.get(c) ?? '';
         const refOwner = classDefaultReferences(c).length ? owner : '';
-        const treeModel = c.model && isGroundableTree(c, 0) ? builder.mapModelRef(c.model.db, c.model.id, owner) : null;
-        return `${c.name}|${c.rflClass}|${(c.data ?? []).join(',')}|${refOwner}|${treeModel ?? ''}`;
+        return `${c.name}|${c.rflClass}|${(c.data ?? []).join(',')}|${refOwner}`;
+    };
+    // Cable loads must keep the geometry that the level positions under the cable. Grimstone's elevator and
+    // Succubus Lair's final platform have identical class names and defaults but different decks and pivots.
+    const ropeLoadKeys = new Set<string>();
+    for (const pc of pcs) {
+        const objectById = new Map(pc.list.objects.map((object) => [object.id, object]));
+        for (const o of pc.list.objects) {
+            if (pc.classes.get(o.dbIndex)?.get(o.classId)?.rflClass !== ROPE_RFL) continue;
+            for (const link of o.links) {
+                const load = objectById.get(link);
+                const cls = load && pc.classes.get(load.dbIndex)?.get(load.classId);
+                if (cls?.model && cls.rflClass === GROUND_OBJECT_RFL) ropeLoadKeys.add(classDefaultsKey(cls));
+            }
+        }
+    }
+    const sig = (c: OdbClass): string => {
+        const key = classDefaultsKey(c);
+        const model =
+            c.model && (isGroundableTree(c, 0) || ropeLoadKeys.has(key))
+                ? builder.mapModelRef(c.model.db, c.model.id, ownerOf.get(c) ?? '')
+                : null;
+        return `${key}|${model ?? ''}`;
     };
     const planKey = new Map<string, { db: number; id: number }>();
     let plan: ClassPlan | null = null;

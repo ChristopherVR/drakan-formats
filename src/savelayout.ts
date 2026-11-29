@@ -149,6 +149,23 @@ function databaseSlotsChanged(previous: SaveLayout, next: SaveLayout, key: strin
     );
 }
 
+/** Placed objects with a compatible class split. Saved records still name the old class by id. */
+export function reclassifiedLevelObjects(previous: SaveLayout, next: SaveLayout) {
+    const objects: { path: string; id: number; fromClass: number; toClass: number }[] = [];
+    for (const [key, before] of previous) {
+        const after = next.get(key);
+        if (after === undefined || after === before || !canRecreateObject(previous, next, key, before, after)) continue;
+        const [, path, id] = key.split('|');
+        objects.push({
+            path: path!,
+            id: Number(id),
+            fromClass: Number(before.split(':')[1]),
+            toClass: Number(after.split(':')[1]),
+        });
+    }
+    return objects;
+}
+
 export function compareSaveLayouts(previous: SaveLayout, next: SaveLayout): SaveLayoutDiff {
     const changed: string[] = [];
     const removed: string[] = [];

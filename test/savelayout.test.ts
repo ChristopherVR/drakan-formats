@@ -12,6 +12,7 @@ import {
     compareSaveLayouts,
     encodeFieldList,
     packSaveLayout,
+    reclassifiedLevelObjects,
     saveLayoutId,
     stringToWords,
     writeLevelHeader,
@@ -257,8 +258,12 @@ describe('save layout', () => {
         const old = await packSaveLayout(files(100, original));
         const split = await packSaveLayout(files(101, original));
         expect(compareSaveLayouts(old, split)).toMatchObject({ compatible: true, added: 1 });
+        expect(reclassifiedLevelObjects(old, split)).toEqual([
+            { path: 'files/level.lvl', id: 5, fromClass: 100, toClass: 101 },
+        ]);
         const differentClass = await packSaveLayout(files(101, record('Door', 17)));
         expect(compareSaveLayouts(old, differentClass).compatible).toBe(false);
+        expect(reclassifiedLevelObjects(old, differentClass)).toEqual([]);
         const changedSlot = await packSaveLayout(files(100, original, 9));
         expect(compareSaveLayouts(old, changedSlot).changed).toEqual(['deps|files/level.lvl: database IDs changed']);
         split.delete('class|FX.ODB|100');
