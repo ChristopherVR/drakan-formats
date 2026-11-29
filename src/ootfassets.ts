@@ -16,6 +16,7 @@ import {
 import { convertCreatureAssets } from './ootfcreature.ts';
 import { offsetModelFaces, separateBackToBackFaces, type FaceOffset } from './ootfcoincident.ts';
 import { remapSkeletonVertices, withDisplayList } from './ootfdisplaylist.ts';
+import { sealPatches } from './ootfseal.ts';
 import { buildDbText, parseDbText } from './ootfcontainer.ts';
 import {
     type NeutralModel,
@@ -1414,7 +1415,7 @@ export class OotfAssetBuilder {
         pcDb: number,
         pcId: number,
         disc: DiscModelSource,
-        opt: { fit?: boolean; keepTextures?: readonly number[]; tint?: 'green' } = {},
+        opt: { fit?: boolean; keepTextures?: readonly number[]; tint?: 'green'; seal?: boolean } = {},
     ): Promise<number | null> {
         await this.registerOwner(owner);
         const c = this.resolveContainer(owner, pcDb);
@@ -1475,11 +1476,40 @@ export class OotfAssetBuilder {
         let drawing: { vertices: Uint8Array; displayList: Uint8Array };
         let before: number;
         try {
-            const dv = readVertexRecord(dVerts);
+            let dv = readVertexRecord(dVerts);
             if (opt.fit) {
                 const dUsed = new Set(dModel.polygons.flatMap((q) => q.indices));
                 const pUsed = new Set(m.model.polygons.flatMap((q) => q.indices));
                 fitVertices(dv, boxOf(dv.positions, dUsed), boxOf(m.model.positions, pUsed));
+            }
+            if (opt.seal) {
+                // Close the remake where it leaves the OotF tile's box faces open (ootfseal.ts); the drawing is then
+                // rebuilt from the remake's polygons and the patches, as the converter builds lists for its own models.
+                const seal = sealPatches({
+                    ootf: m.model,
+                    disc: { positions: dv.positions, polygons: dModel.polygons },
+                });
+                if (seal.polygons.length) {
+                    const n = dv.positions.length / 3;
+                    const sealed = withDisplayList({
+                        ...dModel,
+                        positions: Float32Array.from([...dv.positions, ...seal.positions]),
+                        normals: Int8Array.from([...dv.normals, ...seal.normals]),
+                        normalW: Uint8Array.from([
+                            ...dv.w,
+                            ...seal.positions.filter((_, i) => i % 3 === 0).map(() => 0x7f),
+                        ]),
+                        polygons: [
+                            ...dModel.polygons,
+                            ...seal.polygons.map((q) => ({ ...q, indices: q.indices.map((v) => v + n) })),
+                        ],
+                    });
+                    dModel = sealed.model;
+                    dList = sealed.record;
+                    dv = readVertexRecord(
+                        writePs2ModelRecords(sealed.model).find((r) => r.type === MOD_VERTICES_RECORD)!.data,
+                    );
+                }
             }
             const used = new Set(dModel.polygons.flatMap((q) => q.indices));
             this.discDrawn.set(

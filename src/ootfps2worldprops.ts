@@ -27,6 +27,7 @@ const prop = (
     why,
     ...(defaultOff ? { defaultOff } : {}),
     ...(fit ? { fit } : {}),
+    ...(KIT_WHY.has(why) ? { seal: true } : {}),
 });
 
 const WS_KIT_WHY =
@@ -53,6 +54,9 @@ const WS_CHEST_WHY =
     'A looser match: the Drakan 2 chest and lid of the same shape and nearly the same size, stretched onto the OotF chest and lid boxes (its origin sits at one end, the OotF one in the middle); the lid still opens on the OotF hinge and Rynn collides with the OotF chest.';
 const WS_TABLE_WHY =
     'A looser match: the Drakan 2 plank table (68 triangles against 22 polygons), 20 % longer and wider, stretched onto the OotF table; Rynn collides with the OotF table.';
+
+/** The dungeon kit rows: their rough edges are closed where the OotF layouts leave them open (ootfseal.ts). */
+const KIT_WHY: ReadonlySet<string> = new Set([WS_KIT_WHY, WS_STAIRS_WHY, WS_ENTRANCE_WHY]);
 
 export const WORLD_PROP_SUBSTITUTIONS: readonly Ps2ModelSubstitution[] = [
     prop('Staright Piece', 'Straight01', 'WORLDCON', 'Straight01(H) PS2', 'Dungeon corridor', WS_KIT_WHY, false, false),

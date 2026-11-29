@@ -66,6 +66,11 @@ export interface Ps2ModelSubstitution {
     /** Props: stretch the disc model onto the OotF model's box (a remake a little larger or smaller than the original). */
     fit?: boolean;
     /**
+     * Props: close the remake where it leaves the OotF tile's box faces open (ootfseal.ts): the dungeon kit, whose rough
+     * edges do not meet in the OotF layouts.
+     */
+    seal?: boolean;
+    /**
      * Props: keep some OotF parts and draw the rest with the disc model of `ps2` (ootfpropcompose.ts `composeBody`): a dead
      * man on the OotF gallows rope, in the OotF cage or on the OotF spike.
      */

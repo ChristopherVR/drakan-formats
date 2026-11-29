@@ -1615,6 +1615,7 @@ export async function convertOotfLevels(
                                       fit: row.fit === true,
                                       keepTextures: row.keepTextures,
                                       tint: row.tint,
+                                      seal: row.seal === true,
                                   })
                                 : null;
                         if (nid !== null) {
