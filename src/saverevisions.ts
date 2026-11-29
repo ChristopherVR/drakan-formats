@@ -77,6 +77,17 @@ export interface SaveReclass {
 export interface SaveReclassedObjects extends SaveReclass {
     revision: number;
 }
+export interface SaveNpcWeapon {
+    level: string;
+    id: number;
+    npcClass: number;
+    weaponClass: number;
+}
+
+export interface SaveRestoredNpcWeapon extends SaveNpcWeapon {
+    revision: number;
+}
+
 export interface SaveRevisions {
     revision: number;
     added: SaveAddedObjects[];
@@ -84,6 +95,7 @@ export interface SaveRevisions {
     relinked: SaveRelinkedPowerUps[];
     resetTogglers: SaveResetTogglers[];
     reclassed: SaveReclassedObjects[];
+    restoredNpcWeapons: SaveRestoredNpcWeapon[];
 }
 
 export const NO_SAVE_REVISIONS: SaveRevisions = {
@@ -93,6 +105,7 @@ export const NO_SAVE_REVISIONS: SaveRevisions = {
     relinked: [],
     resetTogglers: [],
     reclassed: [],
+    restoredNpcWeapons: [],
 };
 
 const hex = (n: number): string => n.toString(16);
@@ -115,6 +128,10 @@ export function formatSaveResetTogglers(r: SaveResetTogglers): string {
 
 export function formatSaveReclassedObjects(r: SaveReclassedObjects): string {
     return `${r.revision} | ${r.level} | ${r.id} | ${hex(r.fromClass)} ${hex(r.toClass)}`;
+}
+
+export function formatSaveRestoredNpcWeapon(r: SaveRestoredNpcWeapon): string {
+    return `${r.revision} | ${r.level} | ${r.id} | ${hex(r.npcClass)} ${hex(r.weaponClass)}`;
 }
 
 /**
@@ -242,7 +259,29 @@ export function readSaveRevisions(manifest: string): SaveRevisions {
         )
             reclassed.push({ revision: Number(f[0]), level: f[1], id, fromClass: cls[0]!, toClass: cls[1]! });
     }
-    return { revision, added, replaced, relinked, resetTogglers, reclassed };
+    const restoredNpcWeapons: SaveRestoredNpcWeapon[] = [];
+    for (const line of tomlStrings(manifest, 'save_restored_npc_weapons')) {
+        const [revisionText, level, idText, classes, ...extra] = line.split('|').map((f) => f.trim());
+        const rev = Number(revisionText);
+        const id = Number(idText);
+        const match = /^([0-9a-f]{1,4})\s+([0-9a-f]{1,4})$/i.exec(classes ?? '');
+        if (
+            !Number.isInteger(rev) ||
+            rev < 1 ||
+            rev > revision ||
+            !level ||
+            !Number.isInteger(id) ||
+            id < 1 ||
+            id > 0xffffffff ||
+            !match ||
+            extra.length
+        )
+            continue;
+        const npcClass = parseInt(match[1]!, 16);
+        const weaponClass = parseInt(match[2]!, 16);
+        if (npcClass && weaponClass) restoredNpcWeapons.push({ revision: rev, level, id, npcClass, weaponClass });
+    }
+    return { revision, added, replaced, relinked, resetTogglers, reclassed, restoredNpcWeapons };
 }
 
 /** Level object ids (`obj|<level path>|<id>` layout keys) of `next` that `base` does not have, by level path. */
@@ -281,6 +320,7 @@ export function planSaveRevisions(
     togglers: ReadonlyMap<string, readonly number[]> = new Map(),
     requires: ReadonlyMap<string, number> = new Map(),
     reclasses: readonly SaveReclass[] = [],
+    npcWeapons: readonly SaveNpcWeapon[] = [],
 ): SaveRevisionPlan {
     if (!kept) return { revisions: NO_SAVE_REVISIONS, bumped: false };
     const next = previous.revision + 1;
@@ -325,14 +365,35 @@ export function planSaveRevisions(
             )
         )
             reclassed.push({ ...c, revision: next });
+    const restoredNpcWeapons = previous.restoredNpcWeapons.map((r) => ({ ...r }));
+    for (const weapon of npcWeapons)
+        if (
+            !restoredNpcWeapons.some(
+                (r) =>
+                    r.level === weapon.level &&
+                    r.id === weapon.id &&
+                    r.npcClass === weapon.npcClass &&
+                    r.weaponClass === weapon.weaponClass,
+            )
+        )
+            restoredNpcWeapons.push({ ...weapon, revision: next });
     const bumped =
         added.some((a) => a.revision === next) ||
         replaced.some((r) => r.revision === next) ||
         relinked.some((r) => r.revision === next) ||
         resetTogglers.some((t) => t.revision === next) ||
-        reclassed.some((r) => r.revision === next);
+        reclassed.some((r) => r.revision === next) ||
+        restoredNpcWeapons.some((r) => r.revision === next);
     return {
-        revisions: { revision: bumped ? next : previous.revision, added, replaced, relinked, resetTogglers, reclassed },
+        revisions: {
+            revision: bumped ? next : previous.revision,
+            added,
+            replaced,
+            relinked,
+            resetTogglers,
+            reclassed,
+            restoredNpcWeapons,
+        },
         bumped,
     };
 }

@@ -10,6 +10,7 @@ import {
     formatSaveReplacedEffects,
     formatSaveReclassedObjects,
     formatSaveResetTogglers,
+    formatSaveRestoredNpcWeapon,
     planSaveRevisions,
     readSaveRevisions,
     reclassTarget,
@@ -72,6 +73,7 @@ describe('save revisions', () => {
             relinked: [],
             resetTogglers: [],
             reclassed: [],
+            restoredNpcWeapons: [],
         });
         // the next rebuild changes nothing a save names: same revision, same lines
         const again = planSaveRevisions(first.revisions, true, new Map([[RV, [3353]]]), [swap]);
@@ -155,6 +157,21 @@ describe('save revisions', () => {
 save_reclassed_objects = ["1 | ${GM} | 2676 | 3f8 8ac", "1 | ${GM} | 0 | 3f8 8ac"]
 `;
         expect(readSaveRevisions(toml).reclassed).toEqual([{ ...r, revision: 1 }]);
+    });
+
+    it('adds the NPC weapon repair to the save history once', () => {
+        const weapon = { level: RV, id: 1399, npcClass: 0xc19, weaponClass: 0x48f9 };
+        const previous = readSaveRevisions('save_revision = 6\n');
+        const plan = (history: typeof previous) =>
+            planSaveRevisions(history, true, new Map(), [], [], new Map(), new Map(), [], [weapon]);
+        const { revisions, bumped } = plan(previous);
+        expect(bumped).toBe(true);
+        expect(revisions.revision).toBe(7);
+        const rule = formatSaveRestoredNpcWeapon(revisions.restoredNpcWeapons[0]!);
+        expect(rule).toBe(`7 | ${RV} | 1399 | c19 48f9`);
+        const stored = readSaveRevisions(`save_revision = 7\nsave_restored_npc_weapons = ["${rule}"]`);
+        expect(stored.restoredNpcWeapons).toEqual([{ ...weapon, revision: 7 }]);
+        expect(plan(stored)).toEqual({ revisions, bumped: false });
     });
 
     it('picks a class of the same engine and fields whose defaults are the kept PC values', () => {
