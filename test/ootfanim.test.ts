@@ -5,6 +5,7 @@ import {
     jointParents,
     parsePs2Anim,
     parseSkeleton,
+    pcAnimSoundRef,
     ps2AnimFlags,
     withPs2AnimFlags,
     writePs2Anim,
@@ -19,6 +20,13 @@ function f32(v: number[]): number[] {
 const u16 = (v: number) => [v & 255, v >> 8];
 const u32 = (v: number) => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
 const name32 = (s: string) => Array.from({ length: 32 }, (_, i) => (i < s.length ? s.charCodeAt(i) : 0));
+
+it('reads the sound reference after the variable-length PC animation name and fixed animation fields', () => {
+    const name = [68, 105, 101, 0];
+    const header = Uint8Array.from([...u16(name.length), ...name, ...Array(24).fill(0), ...u32(0x20037)]);
+    expect(pcAnimSoundRef(header)).toBe(0x20037);
+    expect(pcAnimSoundRef(header.subarray(0, header.length - 1))).toBe(0);
+});
 
 /** Two joints (root, child), 1 LOD, 4 vertices, one channel and one sphere. PC layout. */
 function pcSkeleton(): Uint8Array {

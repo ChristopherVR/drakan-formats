@@ -8,6 +8,7 @@ import { planClassMapping, type ClassPlan } from '../src/ootfclass.ts';
 import {
     writeLevelHeader,
     writeObjectList,
+    setObjectParams,
     LVL_TYPE_HEADER,
     LVL_TYPE_OBJECTS,
     type LvlHeader,
@@ -48,7 +49,7 @@ const cls = (id: number, name: string, rflClass: number): OdbClass => ({
 const dep = (dbIndex: number, path: string) => ({ dbIndex, zero: 0, path: encodeString(path) });
 
 describe('object class references', () => {
-    it("maps a detector's carried-item class through the class ODB's .db on both sides", async () => {
+    it("plans and maps a detector's override-only item through the class ODB's .db on both sides", async () => {
         // PC: the detector's class lives in the level's own ODB (LVL db 2), whose .db names Resources as its db 2. The LVL
         // header uses db 2 for the level ODB itself and db 4 for Resources, where the key class 77 sits; the level ODB has
         // its own unrelated class 77, which the header numbering would have picked.
@@ -80,12 +81,15 @@ describe('object class references', () => {
             preSentinel: 0,
             sentinel: 0xffffffff,
         };
-        const keyObject: LvlObject = { ...object, id: 2785, classId: 77, dbIndex: 4 };
+        const list = { objects: [object], warnings: [] };
+        setObjectParams(list, object.id, [
+            { fieldIndex: 0, name: 'Trigger Only If Carrying Item...', type: 3, value: (2 << 16) | 77 },
+        ]);
         const pc = {
             path: 'World/Volcano/volcano.lvl',
             header,
             terrain: [],
-            list: { objects: [object, keyObject], warnings: [] },
+            list,
             classes: new Map([
                 [
                     2,
@@ -141,7 +145,7 @@ describe('object class references', () => {
                 terrain: [],
                 objectIdMap: new Map(),
                 report: {
-                    objectsIn: 2,
+                    objectsIn: 1,
                     objectsOut: 0,
                     unmappedClasses: new Map(),
                     mappedClasses: new Map(),
@@ -198,6 +202,12 @@ describe('object class references', () => {
                 campaign: false,
             },
         );
+        expect(
+            vi
+                .mocked(planClassMapping)
+                .mock.calls.at(-1)?.[0]
+                .map((input) => input.cls.name),
+        ).toEqual(['Detector', 'Rune Cage Key']);
         const hook = seen?.mapClassRef;
         expect(hook).toBeTypeOf('function');
         const ctx = {

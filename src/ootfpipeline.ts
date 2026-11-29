@@ -64,7 +64,15 @@ import {
     type OdbClass,
 } from './odb.ts';
 import { resourceKind, type ResourceContext, type ResourceKind } from './convert.ts';
-import { FIELD_ANIMATION, FIELD_MODEL, FIELD_SOUND, decodeFieldValue, fieldBase, fieldIsIndirect } from './fields.ts';
+import {
+    FIELD_ANIMATION,
+    FIELD_CLASS,
+    FIELD_MODEL,
+    FIELD_SOUND,
+    decodeFieldValue,
+    fieldBase,
+    fieldIsIndirect,
+} from './fields.ts';
 import {
     convertPcSounds,
     soundIdAllocator,
@@ -82,6 +90,7 @@ import {
     templateVoiceClears,
     type TemplateVoiceClear,
     matchClassSounds,
+    matchMinerDeathSound,
     matchSoundObjects,
     pcClassSoundRefs,
     writeClassSounds,
@@ -1325,9 +1334,9 @@ export async function convertOotfLevels(
             const ow = ownerOf.get(u.cls);
             return ow ? [{ owner: ow, id: u.id, cls: u.cls }] : [];
         });
-        const closure = await classReferenceClosure(initial, async (source, ref) => {
-            await builder.registerOwner(source.owner);
-            const container = builder.resolveContainer(source.owner, ref >>> 16);
+        const resolveReference = async (sourceOwner: string, ref: number) => {
+            await builder.registerOwner(sourceOwner);
+            const container = builder.resolveContainer(sourceOwner, ref >>> 16);
             if (!container) return null;
             const key = ownedClassKey(container, ref & 0xffff);
             if (!ownedClasses.has(key) && !loaded.has(container.toLowerCase())) {
@@ -1335,14 +1344,43 @@ export async function convertOotfLevels(
                 const bytes = await src.read(`${container}.odb`);
                 if (bytes)
                     for (const [id, cls] of await parsePcOdbClasses(await SrscReader.fromBytes(bytes))) {
-                        ownedClasses.set(ownedClassKey(container, id), cls);
+                        const classKey = ownedClassKey(container, id);
+                        if (ownedClasses.has(classKey)) continue;
+                        ownedClasses.set(classKey, cls);
                         ownerOf.set(cls, container);
                     }
             }
             const cls = ownedClasses.get(key);
             return cls ? { owner: container, id: ref & 0xffff, cls } : null;
-        });
-        for (const c of closure)
+        };
+        const resolveDefault = (source: (typeof initial)[number], ref: number) => resolveReference(source.owner, ref);
+        const closure = await classReferenceClosure(initial, resolveDefault);
+        // Placed creatures can override their weapon with a class that is never placed anywhere in the campaign.
+        // Discover those after the existing default references so the class plan retains its established order.
+        const overrides = new Map<string, Set<number>>();
+        for (const pc of pcs) {
+            for (const object of pc.list.objects) {
+                const sourceOwner = owner(pc, object.dbIndex);
+                if (!sourceOwner) continue;
+                for (const spec of objectParamSpecs(object)) {
+                    if (fieldBase(spec.type) !== FIELD_CLASS) continue;
+                    const refs = overrides.get(sourceOwner) ?? new Set<number>();
+                    for (const ref of Array.isArray(spec.value) ? spec.value : [spec.value]) {
+                        if (typeof ref === 'number' && ref) refs.add(ref);
+                    }
+                    overrides.set(sourceOwner, refs);
+                }
+            }
+        }
+        const overrideTargets: typeof initial = [];
+        for (const [sourceOwner, refs] of overrides) {
+            for (const ref of refs) {
+                const target = await resolveReference(sourceOwner, ref);
+                if (target) overrideTargets.push(target);
+            }
+        }
+        const overrideClosure = await classReferenceClosure(overrideTargets, resolveDefault);
+        for (const c of [...closure, ...overrideClosure])
             if (
                 ![...used.values()].some(
                     (u) => ownedClassKey(ownerOf.get(u.cls) ?? '', u.id) === ownedClassKey(c.owner, c.id),
@@ -2857,6 +2895,26 @@ export async function convertOotfLevels(
                             opt.classSoundsClear === true,
                             templateVoiceClears(source.name, opt.templateVoiceClears ?? DEFAULT_TEMPLATE_VOICE_CLEARS),
                         );
+                        const minerDeath = matchMinerDeathSound(source, s.cls);
+                        if (minerDeath) {
+                            for (const clip of minerDeath.clips) {
+                                const sound = await builder.pcClipSound(ow, clip);
+                                if (!sound) continue;
+                                m.fields = m.fields.filter((f) => f.field !== minerDeath.field);
+                                per.push({
+                                    owner: sound.owner,
+                                    fields: [
+                                        {
+                                            name: 'Death Sounds',
+                                            field: minerDeath.field,
+                                            array: true,
+                                            refs: [sound.ref],
+                                        },
+                                    ],
+                                });
+                                break;
+                            }
+                        }
                         if (m.unmatched.length && dbgEnv0['DRAKAN_DBG_CLASSSOUNDS'])
                             log(
                                 `class sounds ${s.name}: no field in "${s.template.name}" for ${m.unmatched.join(', ')}`,

@@ -1,5 +1,13 @@
-import { FIELD_CLASS, FIELD_SOUND, decodeFieldValue, fieldBase, fieldIsIndirect } from './fields.ts';
-import type { OdbClass } from './odb.ts';
+import {
+    FIELD_ANIMATION,
+    FIELD_ARRAY,
+    FIELD_CLASS,
+    FIELD_SOUND,
+    decodeFieldValue,
+    fieldBase,
+    fieldIsIndirect,
+} from './fields.ts';
+import { classFieldDefault, type OdbClass } from './odb.ts';
 import { patchClassData, setClassArray } from './odbwrite.ts';
 import type { Synthesized } from './ootfclass.ts';
 
@@ -129,6 +137,20 @@ export interface ClassSoundField {
     array: boolean;
     /** The PC refs (`db << 16 | id` in the PC class's database frame), zeros dropped; empty: the PC class plays none. */
     refs: number[];
+}
+
+/** The miner classes put their voice on the death animation; the converted creature's death handler uses this list. */
+export function matchMinerDeathSound(pc: OdbClass, tpl: OdbClass): { field: number; clips: number[] } | null {
+    if (pc.rflClass !== 49 || !/^male slave[23]?$/.test(norm(pc.name))) return null;
+    const deathSounds = 'death sounds';
+    if (pcClassSoundRefs(pc).some((f) => norm(f.name) === deathSounds)) return null;
+    const field =
+        tpl.fields?.findIndex((f) => f.type === (FIELD_SOUND | FIELD_ARRAY) && norm(f.name) === deathSounds) ?? -1;
+    if (field < 0) return null;
+    const death = pc.fields?.findIndex((f) => fieldBase(f.type) === FIELD_ANIMATION && norm(f.name) === 'death') ?? -1;
+    const value = classFieldDefault(pc, death);
+    const clips = (Array.isArray(value) ? value : [value]).filter((v): v is number => typeof v === 'number' && v !== 0);
+    return clips.length ? { field, clips } : null;
 }
 
 /** Sound refs of a PC class (every type 5 field, zeros dropped), by field name; `empty` also lists fields with none. */

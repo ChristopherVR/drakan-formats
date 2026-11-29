@@ -559,6 +559,14 @@ export function animName(info: Uint8Array): string {
     return new Rd(info).pstr();
 }
 
+/** Sound ref in a PC 0x0501 clip header, following its six animation words. */
+export function pcAnimSoundRef(info: Uint8Array): number {
+    if (info.length < 2) return 0;
+    const dv = view(info);
+    const at = 2 + dv.getUint16(0, true) + 6 * 4;
+    return at + 4 <= info.length ? dv.getUint32(at, true) : 0;
+}
+
 /** Flags word of a PS2 0x0501 record (`pstr name, f32 duration, u32 flags`; 1 = plays once and holds its last frame). */
 export function ps2AnimFlags(info: Uint8Array): number {
     const r = new Rd(info);

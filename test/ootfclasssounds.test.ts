@@ -5,6 +5,7 @@ import { buildPlainClassRecord, type Synthesized } from '../src/ootfclass.ts';
 import {
     DEFAULT_TEMPLATE_VOICE_CLEARS,
     matchClassSounds,
+    matchMinerDeathSound,
     matchSoundObjects,
     pcClassSoundRefs,
     templateVoiceClears,
@@ -15,6 +16,7 @@ const T_INT = 1;
 const T_CLASS = 3;
 const T_SOUND = 5;
 const T_SOUND_LIST = 0x1005;
+const T_ANIM_LIST = 0x1009;
 
 function cls(name: string, rfl: number, fields: [number, string][], data: number[]): OdbClass {
     return {
@@ -126,6 +128,23 @@ describe('class-default sounds', () => {
         const item = cls('Sword', 14, [[T_SOUND, 'Picked Up Sound']], [0x20005]);
         const tplItem = cls('Club', 14, [[T_SOUND, 'Picked Up Sound']], [0xc4]);
         expect(matchClassSounds(item, tplItem)).toEqual({ fields: [], unmatched: [] });
+    });
+
+    it('uses the miner death animation only when the PC death-sound list is empty', () => {
+        const fields: [number, string][] = [
+            [T_ANIM_LIST, 'Death'],
+            [T_SOUND_LIST, 'Death Sounds'],
+        ];
+        const miner = cls('male slave2', 49, fields, [0x10002, 0, 0x10017]);
+        const template = cls('NPC', 49, [[T_SOUND_LIST, 'Death Sounds']], [0]);
+        const expected = { field: 0, clips: [0x10017] };
+        for (const name of ['male slave', 'male slave2', 'male slave3']) {
+            expect(matchMinerDeathSound({ ...miner, name }, template)).toEqual(expected);
+        }
+        const voiced = cls('male slave2', 49, fields, [0x10002, 0x10003, 0x10017, 0x21]);
+        expect(matchMinerDeathSound(voiced, template)).toBeNull();
+        expect(matchClassSounds(voiced, template).fields[0]?.refs).toEqual([0x21]);
+        expect(matchMinerDeathSound({ ...miner, name: 'Goblin' }, template)).toBeNull();
     });
 
     it('keeps a template sound where the PC field has none, clears it on request', () => {

@@ -8,6 +8,7 @@ import {
     parseSkeleton,
     parsePcAnim,
     parsePs2Anim,
+    pcAnimSoundRef,
     ps2AnimFlags,
     writePs2Anim,
     withPs2AnimFlags,
@@ -428,6 +429,19 @@ export class OotfAssetBuilder {
         if (!rel) return null;
         const dir = owner.split('/').slice(0, -1).join('/');
         return resolvePcPath(dir, rel);
+    }
+
+    /** Resolve a clip ref from the class's database and return its sound in the clip's database frame. */
+    async pcClipSound(owner: string, clip: number): Promise<{ owner: string; ref: number } | null> {
+        const container = this.resolveContainer(owner, clip >>> 16);
+        if (!container) return null;
+        const adb = await this.open(container, 'adb');
+        const entry = adb?.find(0x0501, clip & 0xffff);
+        if (!adb || !entry) return null;
+        const ref = pcAnimSoundRef(await adb.readRaw(entry));
+        if (!ref) return null;
+        await this.registerOwner(container);
+        return { owner: container, ref };
     }
 
     // -------------------------------------------------------------------------------------------- textures
