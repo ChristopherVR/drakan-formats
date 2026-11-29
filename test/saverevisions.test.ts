@@ -8,9 +8,12 @@ import {
     formatSaveAddedObjects,
     formatSaveRelinkedPowerUps,
     formatSaveReplacedEffects,
+    formatSaveReclassedObjects,
     formatSaveResetTogglers,
     planSaveRevisions,
     readSaveRevisions,
+    reclassTarget,
+    type OdbClass,
     type SaveLayout,
 } from '../src/index.ts';
 
@@ -68,6 +71,7 @@ describe('save revisions', () => {
             replaced: [{ ...swap, x: 321687, z: 197611, revision: 1 }],
             relinked: [],
             resetTogglers: [],
+            reclassed: [],
         });
         // the next rebuild changes nothing a save names: same revision, same lines
         const again = planSaveRevisions(first.revisions, true, new Map([[RV, [3353]]]), [swap]);
@@ -137,5 +141,54 @@ describe('save revisions', () => {
             revisions: NO_SAVE_REVISIONS,
             bumped: false,
         });
+    });
+    it('reclasses a saved sound object once, and reads the manifest line back', () => {
+        const GM = 'OotF 04 - Grimstone Mines';
+        const r = { level: GM, id: 2676, fromClass: 0x3f8, toClass: 0x8ac };
+        const first = planSaveRevisions(NO_SAVE_REVISIONS, true, new Map(), [], [], new Map(), new Map(), [r]);
+        expect(first.bumped).toBe(true);
+        expect(first.revisions.reclassed).toEqual([{ ...r, revision: 1 }]);
+        expect(formatSaveReclassedObjects(first.revisions.reclassed[0]!)).toBe(`1 | ${GM} | 2676 | 3f8 8ac`);
+        const again = planSaveRevisions(first.revisions, true, new Map(), [], [], new Map(), new Map(), [r]);
+        expect(again.bumped).toBe(false);
+        const toml = `save_revision = 1
+save_reclassed_objects = ["1 | ${GM} | 2676 | 3f8 8ac", "1 | ${GM} | 0 | 3f8 8ac"]
+`;
+        expect(readSaveRevisions(toml).reclassed).toEqual([{ ...r, revision: 1 }]);
+    });
+
+    it('picks a class of the same engine and fields whose defaults are the kept PC values', () => {
+        const fields = [
+            { name: 'Sounds', type: 0x2c },
+            { name: 'Play Mode', type: 0x2 },
+            { name: 'Location', type: 0x2 },
+            { name: 'Message To Send', type: 0x2 },
+        ];
+        const cls = (id: number, data: number[], rflClass = 6): OdbClass => ({
+            id,
+            name: `c${id}`,
+            group: 0,
+            runtimeClass: rflClass,
+            rflClass,
+            fields,
+            data,
+        });
+        const trigger = cls(1016, [0, 1, 0, 0]);
+        const table = new Map([
+            [1016, trigger],
+            [1500, cls(1500, [0, 3, 2, 0], 7)], // other engine
+            [2220, cls(2220, [0, 3, 2, 1])], // one other default differs
+            [2300, cls(2300, [0, 3, 2, 0])], // none differs: wins
+            [2400, cls(2400, [0, 3, 0, 0])], // wrong location
+        ]);
+        const kept = new Map([
+            ['play mode', 3],
+            ['location', 2],
+        ]);
+        expect(reclassTarget(table, trigger, kept)?.id).toBe(2300);
+        table.delete(2300);
+        expect(reclassTarget(table, trigger, kept)?.id).toBe(2220);
+        table.delete(2220);
+        expect(reclassTarget(table, trigger, kept)).toBeNull();
     });
 });

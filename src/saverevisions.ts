@@ -11,15 +11,20 @@
  *  - a dragon that used up a Dragon Power-up while the pack gave that power-up no breath: the save holds the dragon with
  *    its power-up link list emptied, so it never takes the breath the power-up has now;
  *  - a zone-culling Visibility Toggler (ootfzonecull.ts) the old pack left in its hidden state: the save restores that
- *    state and the toggler hides its scenery again, although the pack now shows it from the start.
+ *    state and the toggler hides its scenery again, although the pack now shows it from the start;
+ *  - a sound object that now takes PC class defaults (Play Mode, Location) onto the object: the save restores the object
+ *    with the parameter list the old pack gave it, so it falls back to the PS2 class defaults again (Grimstone's "This
+ *    must be the crusher", looping; journal 2026-11-29/grimstone-crusher-line.md).
  *
  * So the pack counts a `save_revision` and lists, per revision, the objects it added (`save_added_objects`), the spawned
  * effect classes it retired (`save_replaced_effects`: records of the old class at the spot get an inert twin class of the
  * same engine class), the dragons whose power-ups are linked again (`save_relinked_powerups`) and the togglers whose
- * saved state is cleared (`save_reset_togglers`). The game writes the revision into every save record and upgrades an
+ * saved state is cleared (`save_reset_togglers`) and the level objects whose saved record gets a class of the same
+ * database whose defaults are the PC ones (`save_reclassed_objects`). The game writes the revision into every save record and upgrades an
  * older save when it is read. The history is carried from pack to pack in the manifest; it is not part of the layout or
  * the build.
  */
+import type { OdbClass } from './odb.ts';
 import type { SaveLayout } from './savelayout.ts';
 
 export interface SaveAddedObjects {
@@ -61,12 +66,24 @@ export interface SaveResetTogglers {
     level: string;
     ids: number[];
 }
+export interface SaveReclass {
+    level: string;
+    /** Level object id. */
+    id: number;
+    /** Class id (low 16 bits of the saved class word) the old pack's record has, and the one it gets (same database). */
+    fromClass: number;
+    toClass: number;
+}
+export interface SaveReclassedObjects extends SaveReclass {
+    revision: number;
+}
 export interface SaveRevisions {
     revision: number;
     added: SaveAddedObjects[];
     replaced: SaveReplacedEffects[];
     relinked: SaveRelinkedPowerUps[];
     resetTogglers: SaveResetTogglers[];
+    reclassed: SaveReclassedObjects[];
 }
 
 export const NO_SAVE_REVISIONS: SaveRevisions = {
@@ -75,6 +92,7 @@ export const NO_SAVE_REVISIONS: SaveRevisions = {
     replaced: [],
     relinked: [],
     resetTogglers: [],
+    reclassed: [],
 };
 
 const hex = (n: number): string => n.toString(16);
@@ -93,6 +111,45 @@ export function formatSaveRelinkedPowerUps(r: SaveRelinkedPowerUps): string {
 
 export function formatSaveResetTogglers(r: SaveResetTogglers): string {
     return `${r.revision} | ${r.level} | ${r.ids.join(' ')}`;
+}
+
+export function formatSaveReclassedObjects(r: SaveReclassedObjects): string {
+    return `${r.revision} | ${r.level} | ${r.id} | ${hex(r.fromClass)} ${hex(r.toClass)}`;
+}
+
+/**
+ * For a sound object (engine 6) the converter gave PC class defaults (`fields`: lower-case field name -> raw default),
+ * a class of the same database and engine with the same fields whose defaults already are those values: a save record
+ * of the object that lacks the fields then gets them from its class. Of several, the one whose other defaults differ
+ * least from the object's class (then the lowest id); null when none fits.
+ */
+export function reclassTarget(
+    table: ReadonlyMap<number, OdbClass>,
+    from: OdbClass,
+    fields: ReadonlyMap<string, number>,
+): OdbClass | null {
+    const names = (c: OdbClass) => (c.fields ?? []).map((f) => `${f.name.trim().toLowerCase()}:${f.type}`).join('|');
+    if (!from.fields?.length || !from.data) return null;
+    const shape = names(from);
+    let best: OdbClass | null = null;
+    let bestScore = Infinity;
+    for (const c of [...table.values()].sort((a, b) => a.id - b.id)) {
+        if (c.id === from.id || c.rflClass !== from.rflClass || !c.data || names(c) !== shape) continue;
+        let ok = true;
+        let score = 0;
+        c.fields!.forEach((f, i) => {
+            const key = f.name.trim().toLowerCase();
+            const want = fields.get(key);
+            const v = c.data![i]! >>> 0;
+            if (want !== undefined) ok &&= v === want;
+            else if (v !== from.data![i]! >>> 0) score++;
+        });
+        if (ok && score < bestScore) {
+            best = c;
+            bestScore = score;
+        }
+    }
+    return best;
 }
 
 /** The TOML string arrays of a manifest key (`key = ["a", "b"]` on one line, as `buildManifestToml` writes them). */
@@ -168,7 +225,24 @@ export function readSaveRevisions(manifest: string): SaveRevisions {
         if (f.length === 3 && Number(f[0]) > 0 && f[1] && ids.length && ids.every((n) => Number.isInteger(n) && n > 0))
             resetTogglers.push({ revision: Number(f[0]), level: f[1], ids });
     }
-    return { revision, added, replaced, relinked, resetTogglers };
+    const reclassed: SaveReclassedObjects[] = [];
+    for (const line of tomlStrings(manifest, 'save_reclassed_objects')) {
+        const f = line.split('|').map((x) => x.trim());
+        const id = Number(f[2]);
+        const cls = (f[3] ?? '').split(/\s+/).map((x) => parseInt(x, 16));
+        if (
+            f.length === 4 &&
+            Number(f[0]) > 0 &&
+            f[1] &&
+            Number.isInteger(id) &&
+            id > 0 &&
+            cls.length === 2 &&
+            cls.every((n) => n > 0 && n <= 0xffff) &&
+            cls[0] !== cls[1]
+        )
+            reclassed.push({ revision: Number(f[0]), level: f[1], id, fromClass: cls[0]!, toClass: cls[1]! });
+    }
+    return { revision, added, replaced, relinked, resetTogglers, reclassed };
 }
 
 /** Level object ids (`obj|<level path>|<id>` layout keys) of `next` that `base` does not have, by level path. */
@@ -206,6 +280,7 @@ export function planSaveRevisions(
     relinks: readonly SaveRelink[] = [],
     togglers: ReadonlyMap<string, readonly number[]> = new Map(),
     requires: ReadonlyMap<string, number> = new Map(),
+    reclasses: readonly SaveReclass[] = [],
 ): SaveRevisionPlan {
     if (!kept) return { revisions: NO_SAVE_REVISIONS, bumped: false };
     const next = previous.revision + 1;
@@ -242,13 +317,22 @@ export function planSaveRevisions(
         const fresh = ids.filter((id) => !knownTogglers.has(`${level}|${id}`));
         if (fresh.length) resetTogglers.push({ revision: next, level, ids: [...fresh].sort((a, b) => a - b) });
     }
+    const reclassed = (previous.reclassed ?? []).map((r) => ({ ...r }));
+    for (const c of reclasses)
+        if (
+            !reclassed.some(
+                (r) => r.level === c.level && r.id === c.id && r.fromClass === c.fromClass && r.toClass === c.toClass,
+            )
+        )
+            reclassed.push({ ...c, revision: next });
     const bumped =
         added.some((a) => a.revision === next) ||
         replaced.some((r) => r.revision === next) ||
         relinked.some((r) => r.revision === next) ||
-        resetTogglers.some((t) => t.revision === next);
+        resetTogglers.some((t) => t.revision === next) ||
+        reclassed.some((r) => r.revision === next);
     return {
-        revisions: { revision: bumped ? next : previous.revision, added, replaced, relinked, resetTogglers },
+        revisions: { revision: bumped ? next : previous.revision, added, replaced, relinked, resetTogglers, reclassed },
         bumped,
     };
 }

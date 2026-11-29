@@ -123,7 +123,7 @@ import {
 } from './ootfseq.ts';
 import { SrscReader } from './srsc.ts';
 import { ClassIdPinner, type ClassIdPins } from './savelayout.ts';
-import type { SaveEffectSwap, SaveRelink } from './saverevisions.ts';
+import { reclassTarget, type SaveEffectSwap, type SaveReclass, type SaveRelink } from './saverevisions.ts';
 import {
     TERRAIN_TXD_PATH,
     limitVisibleEntries,
@@ -770,6 +770,8 @@ export interface OotfPipelineResult {
     saveRelinks?: SaveRelink[];
     /** Zone-culling togglers per level title (the pack's `save_reset_togglers`, saverevisions.ts). */
     saveTogglers?: Record<string, number[]>;
+    /** Sound objects whose saved records an old save must give another class (the pack's `save_reclassed_objects`). */
+    saveReclasses?: SaveReclass[];
     /** `<level title>|<object id>` -> the object an old save must still name for the id to be added (saverevisions.ts). */
     saveAddRequires?: Record<string, number>;
     /** Drakan 2 textures used in place of OotF ones (`OotfPipelineOptions.ps2Textures`), and rows that could not be used. */
@@ -3982,6 +3984,31 @@ export async function convertOotfLevels(
                     .map((z) => z.toggler)
                     .filter((id) => lvl.objects.objects.some((x) => x.id === id));
                 if (zoneTogglers.length) (res.saveTogglers ??= {})[title] = zoneTogglers;
+                // Sound objects given a PC class default Play Mode: a save of an earlier pack restores them with the
+                // parameter list that pack gave them and the PS2 class defaults, so a one-shot line loops (Grimstone's
+                // crusher line); `save_reclassed_objects` gives such a record a class of the same database whose defaults
+                // are the PC values. Location and period changes only move or pace a sound and are left alone.
+                for (const o of lvl.report.pcDefaultObjects ?? []) {
+                    if (
+                        o.target.cls.rflClass !== 6 ||
+                        !o.fields.has('play mode') ||
+                        !lvl.objects.objects.some((x) => x.id === o.id)
+                    )
+                        continue;
+                    const table = classes.get(o.target.dbIndex);
+                    const to = table ? reclassTarget(table, o.target.cls, o.fields) : null;
+                    if (to)
+                        (res.saveReclasses ??= []).push({
+                            level: title,
+                            id: o.id,
+                            fromClass: o.target.classId,
+                            toClass: to.id,
+                        });
+                    else
+                        res.warnings.push(
+                            `${title}: sound object ${o.id} ("${o.target.cls.name.trim()}") takes PC class defaults, but no class of its database has them; old saves keep the PS2 defaults`,
+                        );
+                }
                 // A blow-up generator's prop is only added to an old save that still holds the generator (it is gone once
                 // it burst under an earlier pack, and the prop would stand in an empty lair).
                 for (const b of blowUpProps.get(pc) ?? [])

@@ -198,6 +198,8 @@ export interface ConversionReport {
     zeroedResourceParams: number;
     /** `PC class.field PC default -> PS2 default` -> objects given the PC class default explicitly (`keepPcDefaults`). */
     pcDefaultsKept?: Map<string, number>;
+    /** Per object given PC class defaults: its id, PS2 class and the fields (lower-case name -> raw PC default) given. */
+    pcDefaultObjects?: { id: number; target: ClassTarget; fields: Map<string, number> }[];
     cellsFallback: number;
     cellsMapped: number;
     layers: number;
@@ -453,6 +455,7 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
             const given = new Set(pcSpecs.map((s) => s.name.trim().toLowerCase()));
             for (const k of opt.keepPcDefaultsSkip?.(pcCls!) ?? []) given.add(k);
             const taken = new Set(specs.map((s) => s.fieldIndex));
+            const kept = new Map<string, number>();
             pcCls!.fields?.forEach((pf, k) => {
                 const key = pf.name.trim().toLowerCase();
                 const base = fieldBase(pf.type);
@@ -467,12 +470,14 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
                 const value = decodeFieldValue(f.type, pv, pcCls!.data!) as number;
                 specs.push({ fieldIndex: i, type: f.type, name: f.name, value });
                 taken.add(i);
+                kept.set(key, pv >>> 0);
                 const was = decodeFieldValue(f.type, tv, t.cls.data!) as number;
                 bump(
                     (report.pcDefaultsKept ??= new Map()),
                     `${pcCls!.name.trim()}.${pf.name.trim()} ${value} (PS2 ${was})`,
                 );
             });
+            if (kept.size) (report.pcDefaultObjects ??= []).push({ id: dst.id, target: t, fields: kept });
         }
         if (specs.length) setObjectParams(list, dst.id, specs);
     }
