@@ -89,6 +89,10 @@ describe('powerUpHudIndex', () => {
         expect(powerUpHudIndex(fields, [18299, 0, 0], natives)).toBe(CONVERTED_BREATH_HUD_INDEX);
     });
 
+    it('keeps the ice orb when both Ice attacks are converted', () => {
+        expect(powerUpHudIndex(fields, [18677, 18244, 0], natives, 'Ice Quickening Powerup On')).toBe(2);
+    });
+
     it('leaves a power-up without a breath or without the field alone', () => {
         expect(powerUpHudIndex(fields, [0, 0, 1], natives)).toBeNull();
         expect(powerUpHudIndex(fields.slice(0, 2), [18299, 0], natives)).toBeNull();

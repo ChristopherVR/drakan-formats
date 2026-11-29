@@ -107,12 +107,16 @@ export interface SaveLayoutDiff {
     added: number;
 }
 
+/** A verified same-database schema migration for a placed object, keyed by its layout key. */
+export type SaveReclassifications = ReadonlyMap<string, { fromClass: number; toClass: number }>;
+
 function canRecreateObject(
     previous: SaveLayout,
     next: SaveLayout,
     key: string,
     before: string,
     after: string,
+    reclassifications?: SaveReclassifications,
 ): boolean {
     if (!key.startsWith('obj|')) return false;
     const [, level = ''] = key.split('|');
@@ -127,6 +131,9 @@ function canRecreateObject(
     const odb = odbStemForDependency(dependency);
     const oldClass = `class|${odb}.ODB|${oldId}`;
     const newClass = `class|${odb}.ODB|${newId}`;
+    const migration = reclassifications?.get(key);
+    if (migration?.fromClass === Number(oldId) && migration.toClass === Number(newId) && next.has(newClass))
+        return true;
     // Untouched objects restore by UID. Written records can still use their original class after a model split.
     const signature = previous.get(oldClass);
     return (
@@ -166,13 +173,18 @@ export function reclassifiedLevelObjects(previous: SaveLayout, next: SaveLayout)
     return objects;
 }
 
-export function compareSaveLayouts(previous: SaveLayout, next: SaveLayout): SaveLayoutDiff {
+export function compareSaveLayouts(
+    previous: SaveLayout,
+    next: SaveLayout,
+    reclassifications?: SaveReclassifications,
+): SaveLayoutDiff {
     const changed: string[] = [];
     const removed: string[] = [];
     for (const [k, v] of previous) {
         const n = next.get(k);
         if (n === undefined) removed.push(k);
-        else if (n !== v && !canRecreateObject(previous, next, k, v, n)) changed.push(`${k}: ${v} -> ${n}`);
+        else if (n !== v && !canRecreateObject(previous, next, k, v, n, reclassifications))
+            changed.push(`${k}: ${v} -> ${n}`);
         else if (databaseSlotsChanged(previous, next, k)) changed.push(`${k}: database IDs changed`);
     }
     let added = 0;
@@ -192,9 +204,13 @@ export interface SaveBuildChoice {
  * The `build` for a new pack: the previous pack's build when the new layout only adds to the previous one, else the
  * hash of the new layout (deterministic, so two conversions with the same layout agree without a previous pack).
  */
-export function chooseSaveBuild(next: SaveLayout, previous?: { build: string; layout: SaveLayout }): SaveBuildChoice {
+export function chooseSaveBuild(
+    next: SaveLayout,
+    previous?: { build: string; layout: SaveLayout },
+    reclassifications?: SaveReclassifications,
+): SaveBuildChoice {
     if (!previous) return { build: saveLayoutId(next), kept: false };
-    const diff = compareSaveLayouts(previous.layout, next);
+    const diff = compareSaveLayouts(previous.layout, next, reclassifications);
     return diff.compatible
         ? { build: previous.build, kept: true, diff }
         : { build: saveLayoutId(next), kept: false, diff };

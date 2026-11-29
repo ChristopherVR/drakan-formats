@@ -144,12 +144,18 @@ describe('Order of the Flame values a swapped enemy keeps', () => {
         expect(planPs2Models({ off: ['Scavenger'] }).enemyPcFields('Scavenger')).toEqual([]);
     });
 
-    it('the dragons keep their hit points, the Ice Dragon also how far and wide it sees', () => {
+    it('uses Werokh’s original model by default and keeps his stats when the disc model is selected', () => {
         const plan = planPs2Models();
         expect(plan.enemyPcFields('Crimson Dragon')).toEqual(['Initial Health']);
         expect(plan.enemyPcFields(' blade dragon')).toEqual(['Initial Health']);
-        expect(plan.enemyPcFields('Ice Dragon')).toEqual(['Initial Health', 'Detect Radius (lu)', 'Field of Vision']);
-        expect(plan.enemyTarget('Ice Dragon')).toBe('Ice Dragon 1');
+        expect(plan.enemyOff('Ice Dragon')).toBe(true);
+        const optional = planPs2Models({ on: ['Ice Dragon'] });
+        expect(optional.enemyPcFields('Ice Dragon')).toEqual([
+            'Initial Health',
+            'Detect Radius (lu)',
+            'Field of Vision',
+        ]);
+        expect(optional.enemyTarget('Ice Dragon')).toBe('Ice Dragon 1');
         expect(plan.enemyPcFields('Spider')).toEqual([]);
         expect(plan.enemyPcFields('Short Sword')).toEqual([]);
     });

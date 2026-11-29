@@ -264,6 +264,17 @@ describe('save layout', () => {
         const differentClass = await packSaveLayout(files(101, record('Door', 17)));
         expect(compareSaveLayouts(old, differentClass).compatible).toBe(false);
         expect(reclassifiedLevelObjects(old, differentClass)).toEqual([]);
+        const migration = new Map([['obj|files/level.lvl|5', { fromClass: 100, toClass: 101 }]]);
+        const discClass = await packSaveLayout(files(100, original));
+        discClass.delete('class|FX.ODB|100');
+        expect(compareSaveLayouts(discClass, differentClass, migration).compatible).toBe(true);
+        expect(
+            compareSaveLayouts(
+                discClass,
+                differentClass,
+                new Map([['obj|files/level.lvl|6', { fromClass: 100, toClass: 101 }]]),
+            ).compatible,
+        ).toBe(false);
         const changedSlot = await packSaveLayout(files(100, original, 9));
         expect(compareSaveLayouts(old, changedSlot).changed).toEqual(['deps|files/level.lvl: database IDs changed']);
         split.delete('class|FX.ODB|100');

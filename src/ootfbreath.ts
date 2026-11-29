@@ -9,8 +9,8 @@ export const DRAGON_POWERUP_RFL = 57;
 export const BREATH_FIELDS: readonly string[] = ['Weapon', 'Alt. Weapon'];
 
 /**
- * PC breath projectiles that have no PS2 class (`REFERENCE_ENGINES`: fire ball 48, breath stream 21, magma shot 108, ice
- * projectile 42), by the Drakan 2 power-up whose breath of the same field stands in. A converted power-up whose breath
+ * PC breath projectiles that can need a PS2 replacement, by the Drakan 2 power-up whose breath of the same field stands
+ * in. A converted power-up whose breath
  * reference stayed empty gave Arokh no breath at all: the Ruined Village "Fireball Power Up" is the one the PC Dragon gets
  * his fire from, and with both its fields empty the breath key did nothing in every later level (journal
  * 2026-11-16/ootf-fire-crystal.md). Magma has no Drakan 2 power-up; fire is the nearest (a burning shot and stream).
@@ -78,6 +78,7 @@ export function powerUpHudIndex(
     fields: readonly { name: string }[],
     data: readonly number[],
     natives: readonly { fields?: readonly { name: string }[]; data?: readonly number[] }[],
+    name = '',
 ): number | null {
     const at = (fs: readonly { name: string }[] | undefined, name: string): number =>
         fs?.findIndex((f) => f.name === name) ?? -1;
@@ -88,6 +89,7 @@ export function powerUpHudIndex(
         .map((i) => (data[i] ?? 0) >>> 0)
         .filter((r) => r !== 0);
     if (!breaths.length) return null;
+    if (/^ice (?:quickening )?power\s*up\b/i.test(name.trim())) return 2;
     for (const ref of breaths)
         for (const n of natives) {
             const h = at(n.fields, HUD_INDEX_FIELD);

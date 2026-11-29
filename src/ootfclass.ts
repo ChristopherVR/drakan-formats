@@ -176,6 +176,8 @@ export function engineClassInfo(rfl: number): EngineClassInfo | undefined {
 /** Kinds whose PC classes can be re-targeted without any PC model (the clone keeps the PS2 template's model block). */
 /** Goblin 88 -> Orc 49, Succubus 100 / Queen 101 -> flying creature 30, Magic Crystal 91 -> mana power-up 171, ... */
 export const PS2_SUBSTITUTES: ReadonlyMap<number, number> = new Map([
+    // On PS2 engine 42 is an instantaneous flak weapon. The PC ice shot travels like a weapon projectile.
+    [42, 8],
     [88, 49],
     [100, 30],
     [101, 30],
@@ -216,8 +218,17 @@ export const PRESSURE_PLATE_FIELDS: readonly string[] = [
     'Triggered by Rynn Only?',
 ];
 
-/** PC engine ids whose PS2 class is cloned even though the PS2 has another class under the same number (144 = shields on PS2, 92 = a creature without the Dr. Evil fields, 117 = an egg without a lock). */
-export const FORCED_SUBSTITUTES: ReadonlySet<number> = new Set([144, 92, 117]);
+/** PC engine ids whose PS2 class is cloned even though the PS2 has another class under the same number. */
+export const FORCED_SUBSTITUTES: ReadonlySet<number> = new Set([42, 144, 92, 117]);
+
+// These source effect families also appear in unrelated attacks. Only the ice chain has been checked against the disc handlers.
+const ICE_EFFECT_CLASSES: ReadonlyMap<number, { pattern: RegExp; name: string; kind: EngineClassInfo['kind'] }> =
+    new Map([
+        [42, { pattern: /^(?:main|wereok) ice weapon$/i, name: 'Ice Projectile', kind: 'weapon' }],
+        [106, { pattern: /^ice fallout trail link 1$/i, name: 'Projectile Trail Link', kind: 'fx' }],
+        [107, { pattern: /^ice fallout trail 1$/i, name: 'Projectile Trail', kind: 'fx' }],
+        [122, { pattern: /^alt ice follower [12]$/i, name: 'Following Projectile', kind: 'weapon' }],
+    ]);
 
 /**
  * Substituted PC engine ids whose clone gets the converted PC model instead of the template's: the Pirate Ship (a spline
@@ -225,7 +236,7 @@ export const FORCED_SUBSTITUTES: ReadonlySet<number> = new Set([144, 92, 117]);
  * be written (see `PRESSURE_PLATE_FIELDS`) a static plate that cannot be pressed, and the Bell Hammer (117) a Key that
  * shows the hammer.
  */
-export const MODEL_STANDINS: ReadonlySet<number> = new Set([130, 88, 100, 101, 29, 117]);
+export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 130, 88, 100, 101, 29, 117]);
 
 /** Engine id of the Fader on both platforms. */
 export const FADER_RFL = 136;
@@ -753,8 +764,14 @@ export function mergeDefaults(
     const pf = pc.fields ?? [];
     const tf = tpl.fields ?? [];
     const out = [...(tpl.data ?? [])];
-    const byName = new Map<string, number>();
-    tf.forEach((f, i) => byName.set(f.name, i));
+    const byName = new Map<string, number[]>();
+    tf.forEach((f, i) => {
+        const indices = byName.get(f.name) ?? [];
+        indices.push(i);
+        byName.set(f.name, indices);
+    });
+    const occurrences = new Map<string, number>();
+    const followingProjectile = pc.rflClass === 122;
     // The first switch enum controls activation (including Crank = 2); the later "Switch Type" selects Rotate or Push.
     const copyCrankMode =
         pc.rflClass === 13 &&
@@ -776,7 +793,11 @@ export function mergeDefaults(
         const isClassRef = fieldBase(f.type) === 3;
         const value = isValueField(f.type);
         if (value) valueFields++;
-        const j = copyCrankMode && i === 0 ? 0 : byName.get(f.name);
+        // Following projectiles repeat the spread fields once per axis. Match those fields in axis order.
+        const indices = byName.get(f.name);
+        const occurrence = followingProjectile ? (occurrences.get(f.name) ?? 0) : -1;
+        if (followingProjectile) occurrences.set(f.name, occurrence + 1);
+        const j = copyCrankMode && i === 0 ? 0 : indices?.at(occurrence);
         const t = j === undefined ? undefined : tf[j];
         // A PC whole number the PS2 keeps as a float under the same name (a lightning bolt's "Max Length (lu)"): same value.
         const intToFloat =
@@ -1138,8 +1159,10 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
     for (const { db, id, cls } of ordered) {
         const key = pcClassKey(db, id);
         const rfl = cls.rflClass ?? -1;
+        const iceEffect = ICE_EFFECT_CLASSES.get(rfl);
+        const iceMatch = iceEffect?.pattern.test(cls.name.trim()) ? iceEffect : undefined;
         const modelFader = rfl === FADER_RFL && !!cls.model && !!opt.substituteEngineId;
-        const info = modelFader ? ENGINE_CLASSES.get(MODEL_FADER_STANDIN) : ENGINE_CLASSES.get(rfl);
+        const info = modelFader ? ENGINE_CLASSES.get(MODEL_FADER_STANDIN) : (iceMatch ?? ENGINE_CLASSES.get(rfl));
         let cands = byRfl.get(rfl) ?? [];
         let substituted = false;
         // The Pressure Plate (29): the handler 0x45de10 is registered in PAL, but the databases a converted level names hold no
@@ -1198,7 +1221,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
                 continue;
             }
         }
-        const sub = substituteFor(cls, opt.substituteEngineId);
+        const sub = rfl === 42 && !iceMatch ? undefined : substituteFor(cls, opt.substituteEngineId);
         if ((!cands.length || FORCED_SUBSTITUTES.has(rfl) || modelFader) && sub !== undefined) {
             cands = byRfl.get(sub) ?? [];
             substituted = cands.length > 0;

@@ -518,6 +518,11 @@ const COMMON_DEP = 'Common\\OotFCom\\OotFCom';
 
 /** Engine classes of particle effects: not cloned into template ODBs by default (see `modelFor` in the plan stage). */
 const CROSS_FX_RFL: ReadonlySet<number> = new Set([43, 71, 97]);
+const NATIVE_ICE_MODELS: ReadonlyMap<number, string> = new Map([
+    [3671, 'iceshot'],
+    [3809, 'ice shard'],
+    [3823, 'ice fallout trail'],
+]);
 
 export interface OotfPs2Context {
     /** Template level (e.g. LEVEL1NA.LVL): header, dependency table, object list of singletons and every other entry. */
@@ -779,7 +784,7 @@ export interface OotfPipelineResult {
     saveRelinks?: SaveRelink[];
     /** Zone-culling togglers per level title (the pack's `save_reset_togglers`, saverevisions.ts). */
     saveTogglers?: Record<string, number[]>;
-    /** Sound objects whose saved records an old save must give another class (the pack's `save_reclassed_objects`). */
+    /** Level objects whose saved records an old save must give another class (the pack's `save_reclassed_objects`). */
     saveReclasses?: SaveReclass[];
     /** `<level title>|<object id>` -> the object an old save must still name for the id to be added (saverevisions.ts). */
     saveAddRequires?: Record<string, number>;
@@ -1683,6 +1688,21 @@ export async function convertOotfLevels(
                     if (part) weaponCompanions.set(modelKey(u.cls.name), part);
                     continue;
                 }
+                // The disc carries these same ice meshes, including the shard's strip draw list.
+                const iceModel = hostStem === 'RESOURES' ? NATIVE_ICE_MODELS.get(m.id) : undefined;
+                if (iceModel && /^common\/resources\/resources$/i.test(builder.resolveContainer(ow, m.db) ?? '')) {
+                    const mod = modOf(hostStem);
+                    const record = mod?.find(0x0200, m.id);
+                    if (
+                        mod &&
+                        record &&
+                        parseModelName(await mod.readRaw(record))
+                            .name.trim()
+                            .toLowerCase() === iceModel &&
+                        (await builder.useNativeModel(ow, m.db, m.id, m.id))
+                    )
+                        continue;
+                }
                 // Native generic props need the strip draw representation even when their model is rigid.
                 const modelId = await builder.addModelRef(ow, m.db, m.id, u.cls.rflClass === 17);
                 // A sprite animation's card is drawn by the PS2 only in the layout of the disc's smoke sprites.
@@ -2249,6 +2269,14 @@ export async function convertOotfLevels(
                         const ow = source && ownerOf.get(source);
                         const container = ow && builder.resolveContainer(ow, ref >>> 16);
                         const pc = container ? ownedClasses.get(ownedClassKey(container, ref & 0xffff)) : undefined;
+                        if (
+                            target.rfl === DRAGON_POWERUP_RFL &&
+                            fieldName === 'Weapon' &&
+                            pc?.name.trim() === 'Main Ice Weapon' &&
+                            source &&
+                            isArenaPowerUp(source, ow)
+                        )
+                            return { ref: 0, note: 'the arena host supplies the primary ice attack' };
                         const hit = secondaryStandIn(target, fieldName, pc, ps2Odbs);
                         return hit
                             ? {
@@ -2288,7 +2316,7 @@ export async function convertOotfLevels(
                 const body = parseClassBody(splitClassRecord(s.record).body);
                 const odb = ps2Odbs.find((o) => o.file.toUpperCase() === s.file.toUpperCase());
                 const natives = [...(odb?.classes.values() ?? [])].filter((c) => c.rflClass === DRAGON_POWERUP_RFL);
-                const hud = body && powerUpHudIndex(fields, body.data, natives);
+                const hud = body && powerUpHudIndex(fields, body.data, natives, s.name);
                 const i = fields.findIndex((f) => f.name === HUD_INDEX_FIELD);
                 if (!body || hud === null || i < 0 || i >= body.data.length || body.data[i] === hud) continue;
                 const data = [...body.data];
@@ -2297,6 +2325,12 @@ export async function convertOotfLevels(
                 s.cls = { ...s.cls, data };
                 log(`breath icon: class "${s.name}" (${s.file} ${s.classId}) shows HUD icon ${hud}`);
             }
+            const iceWeapon = plan.synthesized.find((s) => s.file === 'RESOURES.ODB' && s.name === 'Main Ice Weapon');
+            const iceAlternate = plan.synthesized.find(
+                (s) => s.file === 'RESOURES.ODB' && s.name === 'Alternative Ice Weapon',
+            );
+            if (iceWeapon && iceAlternate)
+                res.files['gameplay/ice-breath.ini'] = strToU8(`${iceWeapon.classId} ${iceAlternate.classId}`);
             const bowAim = buildBowAimMetadata(plan, (key) => sourceByKey.get(key));
             if (bowAim.text) res.files['gameplay/bows.ini'] = strToU8(bowAim.text);
             res.warnings.push(...bowAim.warnings);
@@ -4041,6 +4075,34 @@ export async function convertOotfLevels(
                 const ps2Class = (o: LvlObject) =>
                     classes.get(o.dbIndex)?.get(o.classId) ??
                     plan?.synthesized.find((x) => x.dbIndex === o.dbIndex && x.classId === o.classId)?.cls;
+                // Grotto's Werokh needs the original rig for his authored cutscene. Upgrade saves of the previous swap
+                // only when both classes use the same engine and schema in the NPCS database.
+                if (title === 'OotF 05 - Grotto') {
+                    const werokh = lvl.objects.objects.find((o) => o.id === 85);
+                    const target = werokh && ps2Class(werokh);
+                    const db = werokh && ps2Odbs.find((o) => o.dbIndex === werokh.dbIndex && o.file === 'NPCS.ODB');
+                    const old = db?.classes.get(5604);
+                    if (
+                        werokh &&
+                        target?.name.trim() === 'Ice Dragon' &&
+                        target.rflClass === 30 &&
+                        old?.name.trim() === 'Ice Dragon 1' &&
+                        old.rflClass === 30 &&
+                        target.fields &&
+                        old.fields?.length === target.fields.length &&
+                        old.fields.every(
+                            (field, i) =>
+                                field.name === target.fields?.[i]?.name && field.type === target.fields[i]?.type,
+                        )
+                    ) {
+                        (res.saveReclasses ??= []).push({
+                            level: title,
+                            id: werokh.id,
+                            fromClass: old.id,
+                            toClass: target.id,
+                        });
+                    }
+                }
                 // Dragons and the Dragon Power-ups they link (their breath, ootfbreath.ts): a save of an earlier pack can
                 // hold a dragon that already used up a power-up whose breath was still empty; the pack's
                 // `save_relinked_powerups` lets the game link them again so the dragon takes the breath (saverevisions.ts).
