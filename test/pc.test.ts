@@ -617,6 +617,45 @@ describe('PC -> PS2 conversion', () => {
         expect(conv.cellFlags[0]! & 0xf0).toBe(0);
     });
 
+    it('restores a rock triangle from a water layer to its matching shore tile', async () => {
+        const { pc, h, classes } = await fixture();
+        const floor = pc.terrain[0]!;
+        const rock = floor.cellTexLeft[0]!;
+        const sea = rock + 1;
+        const water = {
+            ...floor,
+            index: 1,
+            id: 8,
+            type: 2,
+            visible: [0, 1],
+            heights: floor.heights.slice(),
+            vertexFlags: new Uint16Array(floor.heights.length).fill(49),
+            cellTexLeft: floor.cellTexLeft.map(() => sea),
+            cellTexRight: floor.cellTexRight.map(() => sea),
+            cellFlags: floor.cellFlags.slice(),
+        };
+        const viewer = { ...floor, index: 2, id: 9, type: 1, visible: [1] };
+        floor.cellFlags[0] = water.cellFlags[0] = 0;
+        floor.cellTexRight[0] = water.cellTexLeft[0] = TEX_HOLE;
+        water.cellTexRight[0] = rock;
+        const stride = water.width + 1;
+        for (const vertex of [1, stride, stride + 1]) water.vertexFlags[vertex] = 0;
+        pc.terrain = [floor, water, viewer];
+
+        const converted = convertPcLevel(pc, {
+            template: { header: h, classes },
+            mapTexture: (ref) => ref,
+            textureFallback: 0x00090042,
+        }).terrain;
+        expect(converted[0]!.cellFlags[0]! & 0xf0).toBe(0);
+        expect(converted[0]!.cellTexLeft[0]).toBe(rock);
+        expect(converted[1]!.cellTexLeft.every((ref) => ref === sea || ref === TEX_HOLE)).toBe(true);
+        expect(converted[1]!.cellTexLeft).toContain(sea);
+        expect(converted[2]!.visible).toContain(0);
+        expect(floor.cellTexRight[0]).toBe(TEX_HOLE);
+        expect(water.cellTexRight[0]).toBe(rock);
+    });
+
     it('moves water vertex kinds into the PS2 water range and clears them on other layers', async () => {
         const { pc, h, classes } = await fixture();
         const floor = pc.terrain[0]!;

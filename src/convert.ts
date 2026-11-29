@@ -485,12 +485,13 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
 
     // ---- terrain
     const name = opt.name ?? pcLevelName(pc.header);
-    const floors = pc.terrain.filter((L) => L.type === 0);
+    const sourceTerrain = restoreSplitShoreTiles(pc.terrain);
+    const floors = sourceTerrain.filter((L) => L.type === 0);
     const water: WaterContext = {
-        pcWater: pc.terrain.filter((L) => L.type === LAYER_TYPE_WATER),
+        pcWater: sourceTerrain.filter((L) => L.type === LAYER_TYPE_WATER),
         groundAt: (x, z, y) => terrainGroundBelow(floors, x, z, y),
     };
-    const converted = pc.terrain.map((L) => convertLayer(L, pc, opt, report, water));
+    const converted = sourceTerrain.map((L) => convertLayer(L, pc, opt, report, water));
     const terrain = linkFarWater(
         splitSteppedWater(/(?:^| - )Wartok Canyons$/i.test(name) ? joinWartokBridgeWater(converted) : converted),
         waterVisibleCells(),
@@ -721,6 +722,78 @@ function triangleVertices(w: number, x: number, z: number, backslash: boolean): 
 }
 
 const isHoleRef = (t: number): boolean => t === TEX_HOLE || t === TEX_INVISIBLE;
+
+/** PC shore tiles can store one rock triangle in the water layer and its matching half on the floor. */
+function restoreSplitShoreTiles(layers: TerrainLayer[]): TerrainLayer[] {
+    const floors = layers.filter((layer) => layer.type === 0);
+    const edited = new Map<number, TerrainLayer>();
+    const links = new Map<number, Set<number>>();
+    const edit = (layer: TerrainLayer): TerrainLayer => {
+        const existing = edited.get(layer.index);
+        if (existing) return existing;
+        const copy = { ...layer, cellTexLeft: layer.cellTexLeft.slice(), cellTexRight: layer.cellTexRight.slice() };
+        edited.set(layer.index, copy);
+        return copy;
+    };
+    for (const water of layers.filter((layer) => layer.type === LAYER_TYPE_WATER)) {
+        const visibleFloors = floors.filter((floor) => water.visible.includes(floor.index));
+        for (let cell = 0; cell < water.cellTexLeft.length; cell++) {
+            const left = water.cellTexLeft[cell]!;
+            const right = water.cellTexRight[cell]!;
+            const drawLeft = !isHoleRef(left);
+            const texture = drawLeft ? left : right;
+            if ((drawLeft ? right : left) !== TEX_HOLE || isHoleRef(texture)) continue;
+            const x = cell % water.width;
+            const z = (cell - x) / water.width;
+            const diagonal = water.cellFlags[cell]! & CELL_FLAG_BACKSLASH;
+            const half = drawLeft ? 0 : 1;
+            const vertices = triangleVertices(water.width, x, z, diagonal !== 0)[half];
+            if (vertices.some((vertex) => water.vertexFlags[vertex] !== 0)) continue;
+
+            const matches = visibleFloors.flatMap((floor) => {
+                const fx = water.originX + x - floor.originX;
+                const fz = water.originZ + z - floor.originZ;
+                if (fx < 0 || fz < 0 || fx >= floor.width || fz >= floor.height) return [];
+                const fc = fz * floor.width + fx;
+                const current = edited.get(floor.index) ?? floor;
+                if (
+                    (floor.cellFlags[fc]! & CELL_FLAG_BACKSLASH) !== diagonal ||
+                    current.cellTexLeft[fc] !== (drawLeft ? TEX_HOLE : texture) ||
+                    current.cellTexRight[fc] !== (drawLeft ? texture : TEX_HOLE)
+                )
+                    return [];
+                const floorVertices = triangleVertices(floor.width, fx, fz, diagonal !== 0)[half];
+                const sameHeights = floorVertices.every(
+                    (vertex, i) => floor.heights[vertex] === water.heights[vertices[i]!],
+                );
+                const sameUv = floor.cellUv
+                    .subarray(fc * 8, fc * 8 + 8)
+                    .every((uv, i) => uv === water.cellUv[cell * 8 + i]);
+                return sameHeights && sameUv ? [{ floor, fc }] : [];
+            });
+            if (matches.length !== 1) continue;
+            const { floor, fc } = matches[0]!;
+            const ground = edit(floor);
+            const liquid = edit(water);
+            (drawLeft ? ground.cellTexLeft : ground.cellTexRight)[fc] = texture;
+            (drawLeft ? liquid.cellTexLeft : liquid.cellTexRight)[cell] = TEX_HOLE;
+            const targets = links.get(water.index) ?? new Set<number>();
+            targets.add(floor.index);
+            links.set(water.index, targets);
+        }
+    }
+    if (!edited.size) return layers;
+    return layers.map((source) => {
+        const layer = edited.get(source.index) ?? source;
+        const linked = new Set<number>();
+        for (const index of layer.visible) {
+            for (const floor of links.get(index) ?? []) {
+                if (!layer.visible.includes(floor)) linked.add(floor);
+            }
+        }
+        return linked.size ? { ...layer, visible: [...layer.visible, ...linked] } : layer;
+    });
+}
 
 /** PS2 cell bits that remove the first / second triangle of a cell (draw and collision). */
 export const CELL_HOLE_FIRST = 0x40;
