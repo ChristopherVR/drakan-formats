@@ -20,6 +20,9 @@ export const DRAWN_RIGID_RFL: ReadonlySet<number> = new Set([
     10, 13, 16, 17, 19, 20, 29, 33, 34, 35, 37, 45, 57, 73, 95, 117,
 ]);
 
+// Class 8 also includes effect-only shots. The trap darts have a rigid mesh, as does the disc's class-8 Trog Dart.
+const TRAP_DART = /^trap dart_(?:[a-d]|audio)$/i;
+
 /** Native drawn props need this representation regardless of the source class selected for their conversion. */
 export function requireGenericPropDrawLists(
     plan: Pick<ClassPlan, 'synthesized'>,
@@ -27,7 +30,8 @@ export function requireGenericPropDrawLists(
 ): void {
     for (const target of plan.synthesized) {
         const model = target.cls.model;
-        if (!DRAWN_RIGID_RFL.has(target.rfl) || !model) continue;
+        const trapDart = target.rfl === 8 && TRAP_DART.test(target.name);
+        if (!model || (!DRAWN_RIGID_RFL.has(target.rfl) && !trapDart)) continue;
         owner(target.file, model.db)?.requireDisplayList(model.id);
     }
 }

@@ -4,6 +4,19 @@ import type { ClassPlan } from '../src/ootfclass.ts';
 import { requireGenericPropDrawLists, requireRigidWeaponDrawLists } from '../src/ootfpropdraw.ts';
 
 describe('native generic-prop draw requirements', () => {
+    it('requests the dart mesh for both audible and silent class-8 trap shots', () => {
+        const requireDisplayList = vi.fn(() => true);
+        const target = (name: string, id: number) =>
+            ({ name, rfl: 8, cls: { model: { id, db: 0 } }, file: 'RESOURES.ODB' }) as ClassPlan['synthesized'][number];
+
+        requireGenericPropDrawLists(
+            { synthesized: [target('trap dart_d', 80), target('trap dart_audio', 80), target('Sonic Boom', 81)] },
+            () => ({ requireDisplayList }),
+        );
+
+        expect(requireDisplayList.mock.calls).toEqual([[80], [80]]);
+    });
+
     it('selects drawn native targets (props, doors, mechanisms) and leaves weapons and effects alone', () => {
         const target = (rfl: number, model: { id: number; db: number } | null, file = 'RESOURES.ODB') =>
             ({ rfl, cls: { model }, file }) as ClassPlan['synthesized'][number];
