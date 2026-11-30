@@ -69,6 +69,7 @@ import {
     FIELD_CLASS,
     FIELD_MODEL,
     FIELD_SOUND,
+    FIELD_TEXTURE,
     decodeFieldValue,
     fieldBase,
     fieldIsIndirect,
@@ -211,6 +212,7 @@ import {
     aliasSquash,
     buildClassEntries,
     cloneClassRecord,
+    isArrowFlame,
     keepsPcDefaults,
     pcDefaultsSkipped,
     setSynthesizedDefaults,
@@ -1569,7 +1571,7 @@ export async function convertOotfLevels(
             for (const u of used.values()) {
                 const m = u.cls.model;
                 const ow = ownerOf.get(u.cls);
-                if (!m || !ow) continue;
+                if (!m || !ow || isArrowFlame(u.cls)) continue;
                 ownerOf.set(u.cls, ow);
                 // A flame that burns with Drakan 2 fire keeps only its flat embers (if any), moved with its object to the
                 // flame foot; a flame of upright cards alone shows the invisible particle carrier instead (ootfflames.ts).
@@ -1703,8 +1705,9 @@ export async function convertOotfLevels(
                     )
                         continue;
                 }
-                // Native generic props need the strip draw representation even when their model is rigid.
-                const modelId = await builder.addModelRef(ow, m.db, m.id, u.cls.rflClass === 17);
+                // Generic props and quivers need a strip display list even when their model is rigid.
+                const needsDisplayList = u.cls.rflClass === 17 || u.cls.rflClass === 39;
+                const modelId = await builder.addModelRef(ow, m.db, m.id, needsDisplayList);
                 // A sprite animation's card is drawn by the PS2 only in the layout of the disc's smoke sprites.
                 if (u.cls.rflClass === SPRITE_ANIMATION_RFL && modelId !== null) builder.discSpriteLayout(modelId);
                 // A Morph Plug (99) shows the models of its "Morphing Models" in turn: convert all of them (`mapModelFor`),
@@ -1766,6 +1769,12 @@ export async function convertOotfLevels(
                 planKey.set(k, { db: planKey.size + 1, id: u.id });
                 input.push({ db: planKey.size, id: u.id, cls: u.cls });
             }
+            if (opt.models !== false && hostOk) {
+                for (const { cls } of input) {
+                    // Tultal has his own mesh and clips. The Primitive Giant is only his engine template.
+                    if (cls.rflClass === 59 && modelKey(cls.name) === 'starvingwargiant') convertOwn.add(cls);
+                }
+            }
             // Creatures with a same-named PS2 class: retarget onto its rig when it fits, else convert the PC model (PlanOptions.keepOwnModel).
             if (opt.retarget !== false && opt.models !== false && hostOk) {
                 const norm = (c: OdbClass): string =>
@@ -1783,6 +1792,7 @@ export async function convertOotfLevels(
                     if (model) discClipModels.add(model.id);
                 }
                 for (const i of input) {
+                    if (convertOwn.has(i.cls)) continue;
                     const ow = ownerOf.get(i.cls);
                     const m = i.cls.model;
                     const newId = ow && m ? builder.mapModelRef(m.db, m.id, ow) : null;
@@ -2926,7 +2936,7 @@ export async function convertOotfLevels(
                         const m = matchClassSounds(
                             source,
                             s.cls,
-                            opt.classSoundsClear === true,
+                            opt.classSoundsClear === true || modelKey(source.name) === 'alwarrenmagicflame',
                             templateVoiceClears(source.name, opt.templateVoiceClears ?? DEFAULT_TEMPLATE_VOICE_CLEARS),
                         );
                         const minerDeath = matchMinerDeathSound(source, s.cls);
@@ -3225,6 +3235,76 @@ export async function convertOotfLevels(
         s.record = made.record;
         s.cls = { ...s.cls, data: made.data };
     }
+    const emitterTextures = new Map<string, number>();
+    if (hostOk && plan && opt.textures !== false) {
+        for (const source of new Set([...used.values()].map((u) => u.cls).filter(isArrowFlame))) {
+            const owner = ownerOf.get(source);
+            const model = source.model;
+            const key = planKey.get(sig(source));
+            const target = key && plan.resolve(key.db, key.id);
+            const clone = target && plan.synthesized.find((s) => s.cls === target.cls);
+            if (!owner || !model || !clone) continue;
+            // The PC model is a texture carrier. PAL draws the particles with a single explicit texture reference.
+            const db = hostDbForStem(clone.file.replace(/\.ODB$/i, ''));
+            const pcModel = await builder.readPcModel(owner, model.db, model.id);
+            const modelOwner = builder.resolveContainer(owner, model.db);
+            const texture = pcModel?.textures[0];
+            if (modelOwner) await builder.registerOwner(modelOwner);
+            const bank = modelOwner && texture ? builder.resolveContainer(modelOwner, texture.db) : null;
+            const id = bank && texture ? await builder.addTexture(bank, texture.id) : null;
+            if (id === null || db === null) {
+                res.warnings.push('Arrow Fire: original particle texture could not be mapped');
+                continue;
+            }
+            res.warnings.push(...setSynthesizedDefaults(clone, [['Flame Particle Texture', (db << 16) | id]]));
+        }
+        const isAlwarrenEmitter = (cls: OdbClass | undefined): cls is OdbClass =>
+            cls?.rflClass === EMITTER_RFL && ['alwarrenmagicflame', 'waterparticles1'].includes(modelKey(cls.name));
+        const addEmitterTexture = async (owner: string, ref: number): Promise<number | null> => {
+            const key = `${owner}|${ref}`;
+            const known = emitterTextures.get(key);
+            if (known !== undefined) return known;
+            await builder.registerOwner(owner);
+            const container = builder.resolveContainer(owner, ref >>> 16);
+            const id = container ? await builder.addTexture(container, ref & 0xffff) : null;
+            if (id !== null) emitterTextures.set(key, id);
+            else res.warnings.push(`Alwarren emitter: ${owner} texture ${ref.toString(16)} could not be converted`);
+            return id;
+        };
+        for (const source of new Set([...used.values()].map((u) => u.cls).filter(isAlwarrenEmitter))) {
+            const owner = ownerOf.get(source);
+            const key = planKey.get(sig(source));
+            const target = key && plan.resolve(key.db, key.id);
+            const clone = target && plan.synthesized.find((s) => s.cls === target.cls && s.file === hostFile);
+            if (!owner || !clone) continue;
+            const field = classFieldIndex(clone.cls, 'Textures');
+            const refs = classFieldDefault(source, classFieldIndex(source, 'Textures'));
+            if (field < 0 || !Array.isArray(refs) || !refs.length) continue;
+            const textures: number[] = [];
+            for (const ref of refs) {
+                const texture = await addEmitterTexture(owner, ref);
+                if (texture !== null) textures.push(texture);
+            }
+            if (textures.length !== refs.length) continue;
+            const data = [...(clone.cls.data ?? [])];
+            data[field] = (textures.length << 16) | data.length;
+            data.push(...textures);
+            clone.record = cloneClassRecord(clone.record, clone.name, data);
+            clone.cls.data = data;
+        }
+        for (const pc of pcs) {
+            for (const object of pc.list.objects) {
+                if (!isAlwarrenEmitter(pc.classes.get(object.dbIndex)?.get(object.classId))) continue;
+                const container = owner(pc, object.dbIndex);
+                if (!container) continue;
+                for (const spec of objectParamSpecs(object)) {
+                    if (fieldBase(spec.type) !== FIELD_TEXTURE || !Array.isArray(spec.value)) continue;
+                    for (const ref of spec.value)
+                        if (typeof ref === 'number' && ref) await addEmitterTexture(container, ref);
+                }
+            }
+        }
+    }
     const seqIds = new Map<string, number>();
     /** PC level path -> object id of the synthetic player its converted scenes hold (cinematic-only levels). */
     const heldPlayer = new Map<string, number>();
@@ -3248,6 +3328,7 @@ export async function convertOotfLevels(
             // Other refs resolve through the owning ODB; only the host ODB's own MOD (db 0) carries converted models.
             if (fileOfTarget(ctx.target) !== hostFile) return null;
             if (kind === 'model') return builder.mapModelRef(ref >>> 16, ref & 0xffff, ow);
+            if (kind === 'texture') return emitterTextures.get(`${ow}|${ref}`) ?? null;
         } catch {
             return null;
         }
@@ -4075,19 +4156,25 @@ export async function convertOotfLevels(
                 const ps2Class = (o: LvlObject) =>
                     classes.get(o.dbIndex)?.get(o.classId) ??
                     plan?.synthesized.find((x) => x.dbIndex === o.dbIndex && x.classId === o.classId)?.cls;
-                // Grotto's Werokh needs the original rig for his authored cutscene. Upgrade saves of the previous swap
-                // only when both classes use the same engine and schema in the NPCS database.
-                if (title === 'OotF 05 - Grotto') {
-                    const werokh = lvl.objects.objects.find((o) => o.id === 85);
-                    const target = werokh && ps2Class(werokh);
-                    const db = werokh && ps2Odbs.find((o) => o.dbIndex === werokh.dbIndex && o.file === 'NPCS.ODB');
-                    const old = db?.classes.get(5604);
+                // Werokh and Tultal use their original rigs. Migrate a saved object when its replacement uses the
+                // same engine class and schema in the NPCS database.
+                const originalRig =
+                    title === 'OotF 05 - Grotto'
+                        ? { id: 85, fromId: 5604, from: 'Ice Dragon 1', to: 'Ice Dragon', engine: 30 }
+                        : title === 'OotF 07 - Alwarren'
+                          ? { id: 2016, fromId: 3035, from: 'Primitive Giant', to: 'starving wargiant', engine: 59 }
+                          : null;
+                if (originalRig) {
+                    const actor = lvl.objects.objects.find((o) => o.id === originalRig.id);
+                    const target = actor && ps2Class(actor);
+                    const db = actor && ps2Odbs.find((o) => o.dbIndex === actor.dbIndex && o.file === 'NPCS.ODB');
+                    const old = db?.classes.get(originalRig.fromId);
                     if (
-                        werokh &&
-                        target?.name.trim() === 'Ice Dragon' &&
-                        target.rflClass === 30 &&
-                        old?.name.trim() === 'Ice Dragon 1' &&
-                        old.rflClass === 30 &&
+                        actor &&
+                        target?.name.trim() === originalRig.to &&
+                        target.rflClass === originalRig.engine &&
+                        old?.name.trim() === originalRig.from &&
+                        old.rflClass === target.rflClass &&
                         target.fields &&
                         old.fields?.length === target.fields.length &&
                         old.fields.every(
@@ -4097,7 +4184,7 @@ export async function convertOotfLevels(
                     ) {
                         (res.saveReclasses ??= []).push({
                             level: title,
-                            id: werokh.id,
+                            id: actor.id,
                             fromClass: old.id,
                             toClass: target.id,
                         });

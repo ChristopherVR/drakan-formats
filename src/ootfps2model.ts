@@ -413,7 +413,15 @@ export const DEFAULT_PS2_MODEL_SUBSTITUTIONS: readonly Ps2ModelSubstitution[] = 
     weapon('Long Bow', 'Wood Bow:  Long', 'Long bow', 'A plain wooden long bow in both games.'),
     weapon('Heavy Bow', 'Wood Bow:  Long', 'Heavy bow', 'Shares the long bow model in Order of the Flame.'),
     weapon('Speed Bow', 'Wood Bow:  Long', 'Speed bow', 'Shares the long bow model in Order of the Flame.'),
-    weapon('Arrows', 'Wood Bow - Arrow Short', 'Arrow quiver', 'The plain quiver every Drakan 2 arrow pickup uses.'),
+    {
+        ...weapon(
+            'Arrows',
+            'Wood Bow - Arrow Short',
+            'Arrow quiver',
+            'Use the stock Drakan 2 quiver for plain arrows.',
+        ),
+        defaultOff: true,
+    },
     prop(
         'Skeleton',
         'Skeleton02',

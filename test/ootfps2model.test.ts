@@ -79,6 +79,8 @@ describe('Drakan 2 model table', () => {
         expect(p.enemy('Troll Chain')).toBe('drakan2');
         expect(p.enemyOff('Troll Chain')).toBe(false);
         expect(p.weapon('Long Sword')?.ps2).toBe('Steel Longsword');
+        expect(p.weapon('Arrows')).toBeNull();
+        expect(planPs2Models({ on: ['Arrows'] }).weapon('Arrows')?.ps2).toBe('Wood Bow - Arrow Short');
         expect(p.weapon('Troll Chain')).toBeNull();
         expect(planPs2Models({ enemyAnimations: 'ootf' }).enemy('Troll Chain')).toBe('ootf');
         const off = planPs2Models({ off: ['Troll Chain'] });

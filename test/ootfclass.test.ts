@@ -83,6 +83,33 @@ describe('ootfclass', () => {
         expect(ENGINE_CLASSES.get(54)?.name).toBe('Level Properties');
     });
 
+    it('keeps converted energy doors active until switched off', () => {
+        const door = { ...cls(1, 'BarrierForceField', 74, [], []), model: { id: 8, db: 0 } };
+        const shield = {
+            ...cls(2, 'Projectile Shield', 74, [[T_FLOAT, 'Life Time (0.0 = infinite)']], [f32(5)]),
+            model: { id: 7, db: 0 },
+        };
+        const body = new Uint8Array(98);
+        const view = new DataView(body.buffer);
+        view.setUint16(0, 5, true);
+        view.setUint16(2, 7, true);
+        view.setUint16(80, 74, true);
+        view.setUint32(86, 1, true);
+        view.setUint32(90, 1, true);
+        view.setUint32(94, f32(5), true);
+        const template: Ps2OdbIn = {
+            dbIndex: 3,
+            file: 'RESOURES.ODB',
+            classes: new Map([[shield.id, shield]]),
+            raw: () => joinClassRecord(shield.name, body),
+        };
+        const plan = planClassMapping([{ db: 1, id: door.id, cls: door }], [template], {
+            modelFor: () => ({ id: 100, db: 0 }),
+        });
+        expect(plan.resolve(1, door.id)?.cls.data).toEqual([0]);
+        expect(shield.data).toEqual([f32(5)]);
+    });
+
     it('merges PC defaults by name and type, ignoring unknown fields', () => {
         const pc = cls(
             1,
@@ -460,6 +487,41 @@ describe('ootfclass', () => {
         expect(parseClassBody(splitClassRecord(record.data).body)?.data).toEqual([1, 0]);
         native.data![1] = 0;
         expect(planClassMapping([{ db: 1, id: 1, cls: pc }], [o]).mapped.get('1:1')?.classId).toBe(911);
+    });
+
+    it('copies the original arrow light to a model-less class that can spawn at PAL quality tier 1', () => {
+        const o = odb();
+        const fields: [number, string][] = [
+            [0x0f, 'Color'],
+            [T_FLOAT, 'Radius (lu)'],
+            [T_ENUM, 'Quality Level Required'],
+        ];
+        const native = {
+            ...cls(911, 'Dynamic Light', 133, fields, [0xdecade, f32(5), 2]),
+            model: { id: 7, db: 0 },
+        };
+        o.classes.set(native.id, native);
+        const body = new Uint8Array(94 + fields.length * 4);
+        const view = new DataView(body.buffer);
+        view.setUint16(2, native.model.id, true);
+        view.setUint16(80, 133, true);
+        view.setUint32(86, fields.length, true);
+        view.setUint32(90, fields.length, true);
+        native.data!.forEach((value, i) => view.setUint32(94 + i * 4, value, true));
+        const raw = o.raw!;
+        o.raw = (id) => (id === native.id ? joinClassRecord(native.name, body) : raw(id));
+        const original = cls(1, 'G Energy Bow Light', 133, fields, [0x84e862, f32(3), 2]);
+        const pinnedIds = new Map([[o.file, new Map([[`${original.name}|133`, [970]]])]]);
+        const plan = planClassMapping([{ db: 1, id: 1, cls: original }], [o], { pinnedIds });
+        expect(plan.synthesized).toHaveLength(1);
+        const light = plan.synthesized[0]!;
+        const record = parseClassBody(splitClassRecord(light.record).body);
+        expect(light.classId).toBe(970);
+        expect(record?.model).toBeNull();
+        expect(record?.data).toEqual([0x84e862, f32(3), 1]);
+        expect(native.data).toEqual([0xdecade, f32(5), 2]);
+        const door = planClassMapping([{ db: 1, id: 1, cls: { ...original, name: 'Door Light' } }], [o]);
+        expect(door.synthesized[0]?.cls.data?.[2]).toBe(2);
     });
 
     it('gives OotF armour no Drakan 2 level requirement, also for a same-name native armour', () => {

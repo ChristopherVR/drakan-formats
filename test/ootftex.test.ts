@@ -1140,6 +1140,38 @@ describe('containers and the asset builder', () => {
         },
     );
 
+    it('keeps the Soul Crystal glow and ghost textures blended on the indexed skin path', async () => {
+        const texture = pcTex({
+            w: 8,
+            h: 8,
+            bpp: 16,
+            alphaBpp: 4,
+            flags: 2,
+            data: Array.from({ length: 64 }, (_, i) => u16(i % 2 === 0 ? 0x2f00 : 0xaf00)).flat(),
+        });
+        const fixture = writePs2Srsc([5274, 5684].map((id) => ({ type: 0x40, id, sub: 0, data: texture })));
+        const builder = new OotfAssetBuilder({ read: async () => fixture, list: async () => [] });
+        const textures = [
+            { id: await builder.addTexture('Common/NPC/NPCs', 5274, true), selector: 8, alpha: [34, 170] },
+            {
+                id: await builder.addTexture('Islands World/Alwarren/Alwarren', 5684, true),
+                selector: 8,
+                alpha: [34, 170],
+            },
+            { id: await builder.addTexture('Common/NPC/NPCs', 5684, true), selector: 1, alpha: [0, 254] },
+        ];
+        const txd = await SrscReader.fromBytes(builder.build('out', 'test').files['out/TEST.TXD']!);
+        for (const { id, selector, alpha } of textures) {
+            const entry = txd.find(0x40, id!);
+            expect(entry).toBeDefined();
+            const body = await txd.readRaw(entry!);
+            expect(body[16]).toBe(selector);
+            const decoded = decodeTxd(body);
+            expect(decoded.bpp).toBe(8);
+            expect([decoded.rgba[3], decoded.rgba[7]]).toEqual(alpha);
+        }
+    });
+
     it('answers terrain texture refs through the level dependency table', async () => {
         const b = new OotfAssetBuilder(src);
         const pc = {

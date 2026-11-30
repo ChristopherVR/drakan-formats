@@ -143,6 +143,16 @@ export interface BuiltAssets {
 }
 
 const lower = (s: string): string => s.toLowerCase();
+/** The Soul Crystal scene's ghost and animated glow textures use graded alpha. */
+const PRESERVE_SKIN_ALPHA = new Set([
+    'common/npc/npcs#5274',
+    'common/npc/npcs#5275',
+    'common/npc/npcs#5277',
+    'common/npc/npcs#5278',
+    'common/npc/npcs#5279',
+    'common/npc/npcs#5280',
+    'islands world/alwarren/alwarren#5684',
+]);
 const MOD_DISPLAY_LIST = 0x0211;
 const MOD_NAME_RECORD = 0x0200;
 const MOD_VERTICES_RECORD = 0x0203;
@@ -347,6 +357,7 @@ export class OotfAssetBuilder {
     private readonly dbs = new Map<string, Map<number, string> | null>();
     /** `container#id` (lower case) -> new PS2 texture id. */
     private readonly texIds = new Map<string, number>();
+    /** Whether the mesh needs the texture's cutout edges or two-sided faces. */
     private readonly texAlpha = new Map<number, boolean>();
     /** Skinned models whose upgraded mesh did not fit the display list: converted as they are. */
     private readonly noUpgrade = new Set<string>();
@@ -485,7 +496,10 @@ export class OotfAssetBuilder {
         // Intro owl (inner wing / chest cards) painted over the chest in strip order. `OOTF_SKIN_SOFT_ALPHA=1` keeps the blend (test aid).
         // They are also written square: a non-square texture (Scavenger 256x128) makes the creature body vanish (shadow only); the disc's are all square.
         const sfx = indexed ? ':i' : '';
-        const key = `${lower(container)}#${id}${sfx}`;
+        const owner = lower(container);
+        const sourceKey = `${owner}#${id}`;
+        const key = sourceKey + sfx;
+        const preserveAlpha = indexed && PRESERVE_SKIN_ALPHA.has(sourceKey);
         const known = this.texIds.get(key);
         if (known !== undefined) return known;
         if (this.texIds.has(key)) return null;
@@ -523,14 +537,22 @@ export class OotfAssetBuilder {
                 fps: f.info.fps || 10,
                 ...this.options.texture,
                 ...(indexed
-                    ? { mode: 'indexed' as const, square: true, hardAlpha: process.env.OOTF_SKIN_SOFT_ALPHA !== '1' }
+                    ? {
+                          mode: 'indexed' as const,
+                          square: true,
+                          hardAlpha: !preserveAlpha && process.env.OOTF_SKIN_SOFT_ALPHA !== '1',
+                      }
                     : {}),
             });
             if (i > 0) t.body[37] = t.body[37]! | PC_TEX_NEXT_FRAME;
             const nid = base + i;
             this.texBodies.push({ id: nid, body: t.body });
-            this.texAlpha.set(nid, t.hasAlpha);
-            this.texIds.set(`${lower(container)}#${f.id}${sfx}`, nid);
+            // Mesh cutout handling follows the alpha threshold even for these blended materials.
+            const geometryAlpha = preserveAlpha
+                ? f.image.rgba.some((byte, offset) => offset % 4 === 3 && byte < 128)
+                : t.hasAlpha;
+            this.texAlpha.set(nid, geometryAlpha);
+            this.texIds.set(`${owner}#${f.id}${sfx}`, nid);
             this.report.textures.converted++;
             this.report.textures.bytes += t.body.length;
             this.report.textures.byBpp[t.bpp] = (this.report.textures.byBpp[t.bpp] ?? 0) + 1;

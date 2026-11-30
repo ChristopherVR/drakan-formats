@@ -221,14 +221,46 @@ export const PRESSURE_PLATE_FIELDS: readonly string[] = [
 /** PC engine ids whose PS2 class is cloned even though the PS2 has another class under the same number. */
 export const FORCED_SUBSTITUTES: ReadonlySet<number> = new Set([42, 144, 92, 117]);
 
-// These source effect families also appear in unrelated attacks. Only the ice chain has been checked against the disc handlers.
-const ICE_EFFECT_CLASSES: ReadonlyMap<number, { pattern: RegExp; name: string; kind: EngineClassInfo['kind'] }> =
+// These effect families also appear in unrelated attacks. Limit conversion to the audited ice breath and arrow chains.
+const ARROW_FLAME_NAME = /^arrow fire$/i;
+const PROJECTILE_EFFECT_CLASSES: ReadonlyMap<number, { pattern: RegExp; name: string; kind: EngineClassInfo['kind'] }> =
     new Map([
         [42, { pattern: /^(?:main|wereok) ice weapon$/i, name: 'Ice Projectile', kind: 'weapon' }],
-        [106, { pattern: /^ice fallout trail link 1$/i, name: 'Projectile Trail Link', kind: 'fx' }],
-        [107, { pattern: /^ice fallout trail 1$/i, name: 'Projectile Trail', kind: 'fx' }],
-        [122, { pattern: /^alt ice follower [12]$/i, name: 'Following Projectile', kind: 'weapon' }],
+        [67, { pattern: ARROW_FLAME_NAME, name: 'Flame Effect', kind: 'fx' }],
+        [
+            106,
+            {
+                pattern:
+                    /^(?:ice fallout trail link 1|(?:flame|explosive|ice) arrow trail link|(?:[em]|g e) bow trail link 01)$/i,
+                name: 'Projectile Trail Link',
+                kind: 'fx',
+            },
+        ],
+        [
+            107,
+            {
+                pattern:
+                    /^(?:ice fallout trail 1|(?:flame|explosive|ice) arrow trail|(?:[em]|g e) bow trail 01(?:\(m\))?)$/i,
+                name: 'Projectile Trail',
+                kind: 'fx',
+            },
+        ],
+        [
+            122,
+            {
+                pattern: /^(?:alt ice follower [12]|m follower 0[1-6]|(?:g )?e follower 0[1-4](?: \(m\))?)$/i,
+                name: 'Following Projectile',
+                kind: 'weapon',
+            },
+        ],
+        [125, { pattern: /^(?:bow|gbow) explosion flash$/i, name: 'Flash', kind: 'fx' }],
     ]);
+
+const isArrowLight = (cls: OdbClass): boolean =>
+    cls.rflClass === 133 &&
+    /^(?:(?:fire|ice|poison) arrow light|magic bow light|(?:g )?energy bow light)$/i.test(cls.name.trim());
+
+export const isArrowFlame = (cls: OdbClass): boolean => cls.rflClass === 67 && ARROW_FLAME_NAME.test(cls.name.trim());
 
 /**
  * Substituted PC engine ids whose clone gets the converted PC model instead of the template's: the Pirate Ship (a spline
@@ -314,6 +346,8 @@ export const CLONE_ADJUST: ReadonlyMap<
     // "Equippable?" key gets there (every native key that opens a lock has it; the PC class has no such field). With the
     // template's 0 Rynn stood at Alwarren's crystal locks with the right crystal and nothing happened (issue 5).
     [33, { set: [['Equippable?', 1]] }],
+    // PC energy doors stay active until a message turns them off. The PS2 projectile shield template fades after five seconds.
+    [74, { set: [['Life Time (0.0 = infinite)', 0]] }],
     // Combination Lock: forwards the switches' ON to the counters it is linked to.
     [
         123,
@@ -1159,10 +1193,12 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
     for (const { db, id, cls } of ordered) {
         const key = pcClassKey(db, id);
         const rfl = cls.rflClass ?? -1;
-        const iceEffect = ICE_EFFECT_CLASSES.get(rfl);
-        const iceMatch = iceEffect?.pattern.test(cls.name.trim()) ? iceEffect : undefined;
+        const projectileEffect = PROJECTILE_EFFECT_CLASSES.get(rfl);
+        const effectMatch = projectileEffect?.pattern.test(cls.name.trim()) ? projectileEffect : undefined;
+        const arrowLight = isArrowLight(cls);
+        const arrowFlame = isArrowFlame(cls);
         const modelFader = rfl === FADER_RFL && !!cls.model && !!opt.substituteEngineId;
-        const info = modelFader ? ENGINE_CLASSES.get(MODEL_FADER_STANDIN) : (iceMatch ?? ENGINE_CLASSES.get(rfl));
+        const info = modelFader ? ENGINE_CLASSES.get(MODEL_FADER_STANDIN) : (effectMatch ?? ENGINE_CLASSES.get(rfl));
         let cands = byRfl.get(rfl) ?? [];
         let substituted = false;
         // The Pressure Plate (29): the handler 0x45de10 is registered in PAL, but the databases a converted level names hold no
@@ -1221,7 +1257,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
                 continue;
             }
         }
-        const sub = rfl === 42 && !iceMatch ? undefined : substituteFor(cls, opt.substituteEngineId);
+        const sub = rfl === 42 && !effectMatch ? undefined : substituteFor(cls, opt.substituteEngineId);
         if ((!cands.length || FORCED_SUBSTITUTES.has(rfl) || modelFader) && sub !== undefined) {
             cands = byRfl.get(sub) ?? [];
             substituted = cands.length > 0;
@@ -1236,7 +1272,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         const nameMap = debug.names.get(cls.name.trim().toLowerCase());
         const named = nameMap
             ? pickNamed(squash(nameMap))
-            : opt.keepOwnModel?.(cls)
+            : arrowLight || arrowFlame || opt.keepOwnModel?.(cls)
               ? undefined
               : (pickNamed(loose) ?? pickNamed(aliasSquash(cls.name)));
         const namedSkill = named ? inheritedWeaponSkillField(cls, named.cls) : -1;
@@ -1360,6 +1396,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
             !sameNameSkillClone &&
             (!substituted || modelStandIn) &&
             !ownFxModel &&
+            !arrowFlame &&
             rfl !== WEATHER_RFL &&
             !!kind &&
             !!opt.modelFor &&
@@ -1371,8 +1408,9 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         // Volcanic's launcher cloned from "Bridge Generator" kept that model and its arrow ended on its first step (issue 5).
         const modelless =
             !substituted &&
-            (!cls.model || breakaway || rfl === WEATHER_RFL) &&
-            (kind === 'mechanism' || kind === 'scenery' || kind === 'fx' || kind === 'spawn') &&
+            (arrowFlame ||
+                ((!cls.model || breakaway || rfl === WEATHER_RFL) &&
+                    (kind === 'mechanism' || kind === 'scenery' || kind === 'fx' || kind === 'spawn'))) &&
             cands.some((c) => !c.cls.model && !!c.odb.raw?.(c.id));
         if (
             !kind ||
@@ -1566,16 +1604,22 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
             continue;
         }
         const group = c.odb.group?.(c.id) ?? c.cls.group;
-        let record = raw
-            ? cloneClassRecord(raw, name, m.data)
-            : buildPlainClassRecord({
-                  name,
-                  group,
-                  rfl: c.cls.rflClass ?? rfl,
-                  icon: c.cls.icon ?? 0,
-                  fieldCount: c.cls.fields!.length,
-                  data: m.data,
-              });
+        // Keep the selected template and pinned ID. In the output, allow the PAL quality tier and omit the lamp marker.
+        if (arrowLight) {
+            const tier = c.cls.fields!.findIndex((f) => f.name === 'Quality Level Required' && f.type === FIELD_ENUM);
+            if (tier >= 0 && m.data[tier] === 2) m.data[tier] = 1;
+        }
+        let record =
+            raw && !(arrowLight && hasModel)
+                ? cloneClassRecord(raw, name, m.data)
+                : buildPlainClassRecord({
+                      name,
+                      group,
+                      rfl: c.cls.rflClass ?? rfl,
+                      icon: c.cls.icon ?? 0,
+                      fieldCount: c.cls.fields!.length,
+                      data: m.data,
+                  });
         // PS2 headers carry an auxiliary class reference at +10/+12, independently of the field list. PC ODB
         // records have no equivalent (pc.ts parsePcClassRecord). Never inherit a template's unrelated companion:
         // e.g. the native air-current template attaches a Dust Devil generator to every imported river volume.
@@ -1592,7 +1636,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
             name,
             group,
             runtimeClass: c.cls.runtimeClass,
-            model: modelRef ?? c.cls.model ?? null,
+            model: arrowLight ? null : (modelRef ?? c.cls.model ?? null),
             rflClass: c.cls.rflClass ?? rfl,
             icon: c.cls.icon,
             fields: c.cls.fields,
