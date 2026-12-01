@@ -135,6 +135,7 @@ import { SrscReader } from './srsc.ts';
 import { ClassIdPinner, type ClassIdPins } from './savelayout.ts';
 import { reclassTarget, type SaveEffectSwap, type SaveReclass, type SaveRelink } from './saverevisions.ts';
 import {
+    PC_LIQUID_MATERIAL_CLASS,
     TERRAIN_TXD_PATH,
     limitVisibleEntries,
     ps2CellFlags,
@@ -5438,6 +5439,63 @@ export async function convertOotfLevels(
     }
     if (hostOk) {
         await stage('assets', async () => {
+            // Both movable lava sheets in the Islands use this PC texture. Its material, not the mechanisms' impact
+            // damage, makes the surface lethal whether it is stationary or lowering.
+            const lavaContainer = 'Islands World/Tropical World Common/Tropical Common';
+            const lavaTexture = 5458;
+            const host = ps2Odbs.find((odb) => odb.file === hostFile);
+            if (host && plan) {
+                const ref = await builder.textureMaterialRef(lavaContainer, lavaTexture);
+                const source = ref ? ownedClasses.get(ownedClassKey(ref.container, ref.id)) : undefined;
+                const damage = source && classFieldDefault(source, classFieldIndex(source, 'Damage (hp/s)'));
+                const template = [...host.classes.values()].find(
+                    (cls) => cls.rflClass === 75 && modelKey(cls.name) === 'jarmaterial',
+                );
+                const raw = template && host.raw?.(template.id);
+                if (
+                    source?.rflClass === PC_LIQUID_MATERIAL_CLASS &&
+                    typeof damage === 'number' &&
+                    damage > 0 &&
+                    template?.fields &&
+                    raw
+                ) {
+                    const name = 'OotF Islands Lava';
+                    const rfl = 75;
+                    const taken = new Set([
+                        ...host.classes.keys(),
+                        ...plan.synthesized.filter((cls) => cls.file === hostFile).map((cls) => cls.classId),
+                    ]);
+                    const pins = new ClassIdPinner(opt.classIdPins);
+                    const classId = pins.take(hostFile, name, rfl, taken) ?? Math.max(pins.top(hostFile), ...taken) + 1;
+                    if (classId <= 0xffff) {
+                        const data = template.fields.map(() => 0);
+                        for (const field of ['Damage (hp/s)', 'Landable?', 'Material Density (0 soft - 1 hard)']) {
+                            const i = classFieldIndex(template, field);
+                            if (i >= 0) data[i] = source.data?.[classFieldIndex(source, field)] ?? 0;
+                        }
+                        const group = host.group?.(template.id) ?? template.group;
+                        const material: Synthesized = {
+                            pcKeys: [],
+                            name,
+                            file: hostFile,
+                            dbIndex: host.dbIndex,
+                            classId,
+                            group,
+                            rfl,
+                            template: { dbIndex: host.dbIndex, classId: template.id, name: template.name },
+                            record: cloneClassRecord(raw, name, data),
+                            cls: { ...template, id: classId, name, group, data },
+                            copied: [],
+                            skipped: [],
+                            coverage: 1,
+                        };
+                        if (builder.setTextureMaterial(lavaContainer, lavaTexture, classId)) {
+                            plan.synthesized.push(material);
+                            log(`Islands lava: ${damage} HP/s on the moving surface (material ${classId})`);
+                        }
+                    }
+                }
+            }
             const add = builder.entries(hostGroup);
             if (!add.models.length && !add.textures.length) return;
             const dir = `files/${hostDir}`;

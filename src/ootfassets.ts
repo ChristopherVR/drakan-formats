@@ -1738,6 +1738,33 @@ export class OotfAssetBuilder {
         return c ? (this.modelIds.get(`${lower(c)}#${pcId}`) ?? null) : null;
     }
 
+    /** The PC material class named by the source texture's header. */
+    async textureMaterialRef(container: string, id: number): Promise<{ container: string; id: number } | null> {
+        const txd = await this.open(container, 'txd');
+        const entry = txd?.find(TXD_ENTRY_TYPE, id);
+        if (!txd || !entry) return null;
+        let materialRef: number;
+        try {
+            ({ materialRef } = parsePcTextureInfo(await txd.readRaw(entry)));
+        } catch {
+            return null;
+        }
+        await this.registerOwner(container);
+        const owner = this.resolveContainer(container, materialRef >>> 16);
+        return owner ? { container: owner, id: materialRef & 0xffff } : null;
+    }
+
+    /** Set the material of a converted rigid model texture and every frame of its animation. */
+    setTextureMaterial(container: string, pcId: number, material: number): boolean {
+        const id = this.texIds.get(`${lower(container)}#${pcId}`);
+        if (id === undefined) return false;
+        const end = id + (this.texFrames.get(id) ?? 1);
+        for (const t of this.texBodies)
+            if (t.id >= id && t.id < end)
+                new DataView(t.body.buffer, t.body.byteOffset, t.body.byteLength).setUint32(40, material, true);
+        return true;
+    }
+
     // ------------------------------------------------------------------------------------------------ output
 
     /** The 64 byte bounds block at the head of a converted skinned model's 0x0208 (class records cache a copy of it); undefined otherwise. */

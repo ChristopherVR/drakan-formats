@@ -554,6 +554,36 @@ describe('containers and the asset builder', () => {
         expect(b.report.textures.converted).toBe(1);
     });
 
+    it('resolves a PC texture material and assigns the PS2 material to each converted frame', async () => {
+        const sourceTxd = writePs2Srsc(
+            [3, 4, 8].map((id) => {
+                const data = pcTex({
+                    w: 2,
+                    h: 2,
+                    bpp: 24,
+                    data: new Array(12).fill(100),
+                    flags: id === 4 ? PC_TEX_NEXT_FRAME : 0,
+                });
+                new DataView(data.buffer).setUint32(38, (1 << 16) | 14, true);
+                return { type: 0x40, id, sub: 0, data };
+            }),
+        );
+        const builder = new OotfAssetBuilder({
+            ...src,
+            read: async (p) => (p.toLowerCase() === 'lvl/lvl.txd' ? sourceTxd : src.read(p)),
+        });
+        expect(await builder.textureMaterialRef('Lvl/Lvl', 3)).toEqual({ container: 'Common/C/C', id: 14 });
+        await builder.addTexture('Lvl/Lvl', 3);
+        await builder.addTexture('Lvl/Lvl', 8);
+        expect(builder.setTextureMaterial('Lvl/Lvl', 3, 66)).toBe(true);
+        expect(builder.setTextureMaterial('Lvl/Lvl', 9, 66)).toBe(false);
+        expect(
+            builder
+                .entries(0)
+                .textures.map(({ data }) => new DataView(data.buffer, data.byteOffset).getUint32(40, true)),
+        ).toEqual([66, 66, 0]);
+    });
+
     it('packs the texture of a trail whose polygons are generated during play', async () => {
         const trail = model(5, [[8, 1]], false, 0, undefined, false);
         const b = new OotfAssetBuilder({
