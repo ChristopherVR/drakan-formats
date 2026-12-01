@@ -548,7 +548,7 @@ export interface PlanOptions {
      * `modelFor` can name the model with that dependency's `db` index (NPCS.ODB lists Resources as dependency 2).
      */
     modelOdbFiles?: ReadonlySet<string>;
-    /** True for a PC class that must not be name-mapped to a same-named PS2 class (its converted skinned model is cloned instead). */
+    /** True when a class needs its converted PC model rather than a same-named PS2 class or a borrowed emitter model. */
     keepOwnModel?: (cls: OdbClass) => boolean;
     /**
      * The auxiliary class reference (record body u32 at +10: class id, db) a clone must carry instead of none: a Drakan 2
@@ -1191,6 +1191,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
     const usedTemplates = new Set<string>();
     const ordered = [...pc].sort((a, b) => a.db - b.db || a.id - b.id);
     for (const { db, id, cls } of ordered) {
+        const keepOwnModel = opt.keepOwnModel?.(cls);
         const key = pcClassKey(db, id);
         const rfl = cls.rflClass ?? -1;
         const projectileEffect = PROJECTILE_EFFECT_CLASSES.get(rfl);
@@ -1272,7 +1273,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         const nameMap = debug.names.get(cls.name.trim().toLowerCase());
         const named = nameMap
             ? pickNamed(squash(nameMap))
-            : arrowLight || arrowFlame || opt.keepOwnModel?.(cls)
+            : arrowLight || arrowFlame || keepOwnModel
               ? undefined
               : (pickNamed(loose) ?? pickNamed(aliasSquash(cls.name)));
         const namedSkill = named ? inheritedWeaponSkillField(cls, named.cls) : -1;
@@ -1384,6 +1385,7 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
         const ownFxModel =
             !substituted &&
             FX_OWN_MODEL_RFL.has(rfl) &&
+            !keepOwnModel &&
             !!opt.modelFor &&
             !!cls.model &&
             cands.some((c) => !!c.odb.raw?.(c.id));

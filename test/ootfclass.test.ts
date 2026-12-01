@@ -951,6 +951,23 @@ describe('ootfclass', () => {
         expect(own.synthesized).toHaveLength(1);
     });
 
+    it('keeps the original damage volume when an emitter requires its own model', () => {
+        const body = new Uint8Array(94);
+        const dv = new DataView(body.buffer);
+        dv.setUint16(2, 7, true);
+        dv.setUint16(80, 43, true);
+        const ps2 = odb();
+        ps2.classes = new Map([[30, { ...cls(30, 'Fire', 43, [], []), model: { id: 7, db: 0 } }]]);
+        ps2.raw = () => joinClassRecord('Fire', body);
+        const pc = { ...cls(1, 'Flame', 43, [], []), model: { id: 99, db: 0 } };
+        const plan = planClassMapping([{ db: 1, id: 1, cls: pc }], [ps2], {
+            modelOdbFile: ps2.file,
+            modelFor: () => ({ id: 500, db: 0 }),
+            keepOwnModel: (c) => c === pc,
+        });
+        expect(plan.synthesized[0]?.cls.model).toEqual({ id: 500, db: 0 });
+    });
+
     it('clones a model-less mechanism from a model-less template and a model class across ODBs with its own bounds', () => {
         // a class record with a model block: u16 group, u16 model, u16 db, ..., bounds at 16..80, u16 rfl at 80, icon at 84, counts at 86
         const modelRec = (name: string, rfl: number, model: number): Uint8Array => {

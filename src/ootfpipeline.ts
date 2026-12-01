@@ -1883,6 +1883,15 @@ export async function convertOotfLevels(
                 for (const c of ropes) convertOwn.add(c);
                 if (ropes.length)
                     log(`ropes: ${[...new Set(ropes.map((c) => c.name.trim()))].join(', ')} keep the PC rope model`);
+
+                // Rift Crystal's trial uses Tall Damager for contact damage. A separate generator draws the fire.
+                for (const { cls } of input) {
+                    if (cls.rflClass !== EMITTER_RFL || !cls.model) continue;
+                    const owner = ownerOf.get(cls);
+                    if (!owner) continue;
+                    const model = await builder.readPcModel(owner, cls.model.db, cls.model.id);
+                    if (model && modelKey(model.name) === 'talldamager') convertOwn.add(cls);
+                }
             }
             if (opt.models !== false && hostOk) {
                 for (const i of input) {
