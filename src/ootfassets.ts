@@ -1451,7 +1451,7 @@ export class OotfAssetBuilder {
         pcDb: number,
         pcId: number,
         disc: DiscModelSource,
-        opt: { fit?: boolean; keepTextures?: readonly number[]; tint?: 'green'; seal?: boolean } = {},
+        opt: { fit?: boolean; keepTextures?: readonly number[]; tint?: 'green'; seal?: boolean | 'walls' } = {},
     ): Promise<number | null> {
         await this.registerOwner(owner);
         const c = this.resolveContainer(owner, pcDb);
@@ -1521,10 +1521,10 @@ export class OotfAssetBuilder {
             if (opt.seal) {
                 // Close the remake where it leaves the OotF tile's box faces open (ootfseal.ts); the drawing is then
                 // rebuilt from the remake's polygons and the patches, as the converter builds lists for its own models.
-                const seal = sealPatches({
-                    ootf: m.model,
-                    disc: { positions: dv.positions, polygons: dModel.polygons },
-                });
+                const seal = sealPatches(
+                    { ootf: m.model, disc: { positions: dv.positions, polygons: dModel.polygons } },
+                    { wallBackstop: opt.seal === 'walls' },
+                );
                 if (seal.polygons.length) {
                     const n = dv.positions.length / 3;
                     const sealed = withDisplayList({

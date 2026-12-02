@@ -26,7 +26,9 @@ export interface SealOptions {
     cell?: number;
     /** How far in front of or behind the plane a remade triangle still counts as covering it. */
     depth?: number;
-    /** Ceiling and floor faces whose stone reaches further behind them than this get no backstop. */
+    /** Back the solid side walls of a straight corridor tile. */
+    wallBackstop?: boolean;
+    /** Faces whose stone reaches farther behind them than this get no backstop. */
     backstopLimit?: number;
     /** Cells an open cell is grown by, so a patch reaches under the stone edge beside it. */
     grow?: number;
@@ -346,7 +348,13 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
             return src;
         };
         // A patch: `shape` clipped to each fan triangle, painted like the remade triangle nearest to `mid`.
-        const emit = (shape: P2[], mid: P2, offset = back, floor?: number): void => {
+        const emit = (
+            shape: P2[],
+            mid: P2,
+            offset = back,
+            edges: { floor?: number; roofOverlap?: number } = {},
+        ): void => {
+            const { floor, roofOverlap } = edges;
             const src = nearestPaint(mid);
             for (const t of fan) {
                 const piece = tidy(clipToTriangle(shape, t), cell * 1e-4);
@@ -358,6 +366,8 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
                     v[axis] = plane - normalSign * offset;
                     v[ua] = q[0];
                     v[va] = q[1];
+                    if (roofOverlap !== undefined && Math.abs(v[1]! - box.max[1]!) <= PLANE_TOLERANCE)
+                        v[1] = v[1]! + roofOverlap;
                     if (floor !== undefined) {
                         if (Math.abs(v[1]! - floor) <= PLANE_TOLERANCE) {
                             v[axis] = plane + normalSign * back;
@@ -398,8 +408,15 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
         const n = corners.length;
         const middle: P2 = [corners.reduce((t, q) => t + q[0], 0) / n, corners.reduce((t, q) => t + q[1], 0) / n];
         // A ceiling or floor face also gets the whole face as a backstop just past its deepest stone: it closes the pin
-        // holes between the remade triangles (cracks the cover test cannot see). Above a ceiling and below a floor is rock;
-        // a wall is not backed, its far side can be a neighbouring room.
+        // holes between the remade triangles (cracks the cover test cannot see). Back the solid walls of the straight
+        // corridor kit the same way, behind the stone and within the original wall outline.
+        if (axis !== 1 && opt.wallBackstop && deepest <= backstopLimit) {
+            // The wall lining is farther behind the stone than the regular wall patch. Carry it past the
+            // authored ceiling edge so an upward view cannot pass between the two recessed surfaces.
+            emit(corners.slice(), middle, Math.max(back, deepest + back / 2), {
+                roofOverlap: backstopLimit + back / 2,
+            });
+        }
         if (axis === 1 && deepest <= backstopLimit) {
             const offset = Math.max(back, deepest + back / 2);
             emit(corners.slice(), middle, offset);
@@ -542,7 +559,7 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
                     ],
                     [(x0 + x1) / 2, (y0 + y1) / 2],
                     back * 1.25,
-                    floor,
+                    { floor },
                 );
             }
         }

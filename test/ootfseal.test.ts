@@ -100,6 +100,13 @@ describe('sealPatches', () => {
         expect(sealPatches({ ootf, disc: remake(1, 0.02) }, { cell, back: 0.004 }).polygons).toEqual([]);
     });
 
+    it('backs an opted-in corridor wall continuously behind its stone', () => {
+        const s = sealPatches({ ootf, disc: remake(1, 0.02) }, { cell, back: 0.004, wallBackstop: true });
+        expect(s.openCells).toBe(0);
+        expect(area(s, () => true)).toBeCloseTo(1.052);
+        for (let i = 2; i < s.positions.length; i += 3) expect(s.positions[i]).toBeCloseTo(0.022, 6);
+    });
+
     it('joins a recessed ceiling backstop to the wall patch at their shared edge', () => {
         const tile = {
             positions: Float32Array.from([0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0]),

@@ -27,7 +27,7 @@ const prop = (
     why,
     ...(defaultOff ? { defaultOff } : {}),
     ...(fit ? { fit } : {}),
-    ...(KIT_WHY.has(why) ? { seal: true } : {}),
+    ...(KIT_WHY.has(why) ? { seal: pcModel === 'Straight01' ? 'walls' : true } : {}),
 });
 
 const WS_KIT_WHY =

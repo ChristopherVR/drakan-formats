@@ -67,9 +67,9 @@ export interface Ps2ModelSubstitution {
     fit?: boolean;
     /**
      * Props: close the remake where it leaves the OotF tile's box faces open (ootfseal.ts): the dungeon kit, whose rough
-     * edges do not meet in the OotF layouts.
+     * edges do not meet in the OotF layouts. 'walls' also places a backing behind the solid side walls.
      */
-    seal?: boolean;
+    seal?: boolean | 'walls';
     /**
      * Props: keep some OotF parts and draw the rest with the disc model of `ps2` (ootfpropcompose.ts `composeBody`): a dead
      * man on the OotF gallows rope, in the OotF cage or on the OotF spike.
