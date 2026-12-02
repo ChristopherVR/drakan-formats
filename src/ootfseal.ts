@@ -333,9 +333,8 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
                     }
             }
 
-        // A patch: `shape` clipped to each fan triangle, painted like the remade triangle nearest to `mid`.
-        const emit = (shape: P2[], mid: P2, offset = back): void => {
-            let src: BandTri | null = null;
+        const nearestPaint = (mid: P2): BandTri => {
+            let src = paint[0]!;
             let dist = Infinity;
             for (const t of paint) {
                 const d = Math.hypot(t.centre[0] - mid[0], t.centre[1] - mid[1]);
@@ -344,7 +343,11 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
                     src = t;
                 }
             }
-            if (!src) return;
+            return src;
+        };
+        // A patch: `shape` clipped to each fan triangle, painted like the remade triangle nearest to `mid`.
+        const emit = (shape: P2[], mid: P2, offset = back, floor?: number): void => {
+            const src = nearestPaint(mid);
             for (const t of fan) {
                 const piece = tidy(clipToTriangle(shape, t), cell * 1e-4);
                 if (piece.length < 3 || Math.abs(area2(piece)) < cell * cell * 1e-4) continue;
@@ -355,6 +358,19 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
                     v[axis] = plane - normalSign * offset;
                     v[ua] = q[0];
                     v[va] = q[1];
+                    if (floor !== undefined) {
+                        if (Math.abs(v[1]! - floor) <= PLANE_TOLERANCE) {
+                            v[axis] = plane + normalSign * back;
+                            v[1] = floor - back;
+                        }
+                        // Carry the narrow wall foot past the end of the tile so it overlaps the next
+                        // module's foot where two perpendicular walls meet the floor.
+                        const horizontal = ua === 1 ? va : ua;
+                        if (Math.abs(v[horizontal]! - box.min[horizontal]!) <= PLANE_TOLERANCE)
+                            v[horizontal] = v[horizontal]! - back;
+                        else if (Math.abs(v[horizontal]! - box.max[horizontal]!) <= PLANE_TOLERANCE)
+                            v[horizontal] = v[horizontal]! + back;
+                    }
                     out.positions.push(v[0]!, v[1]!, v[2]!);
                     const n = [0, 0, 0];
                     n[axis] = normalSign * 127;
@@ -366,7 +382,7 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
                         flags: src.flags & ~4,
                         texture: src.texture,
                         indices: ids.map((x) => base + x),
-                        uvs: ids.flatMap((x) => uvAt(src!, piece[x]!)),
+                        uvs: ids.flatMap((x) => uvAt(src, piece[x]!)),
                     });
                 }
             }
@@ -384,7 +400,152 @@ export function sealPatches(input: SealInput, opt: SealOptions = {}): SealPatche
         // A ceiling or floor face also gets the whole face as a backstop just past its deepest stone: it closes the pin
         // holes between the remade triangles (cracks the cover test cannot see). Above a ceiling and below a floor is rock;
         // a wall is not backed, its far side can be a neighbouring room.
-        if (axis === 1 && deepest <= backstopLimit) emit(corners.slice(), middle, Math.max(back, deepest + back / 2));
+        if (axis === 1 && deepest <= backstopLimit) {
+            const offset = Math.max(back, deepest + back / 2);
+            emit(corners.slice(), middle, offset);
+            const edgeRows: ([number, number][] | undefined)[] = [];
+            // Join the recessed ceiling/floor backstop to wall patches at shared edges. Both are shifted away
+            // from the room, so a view through the corner can otherwise miss both faces.
+            for (let i = 0; i < n; i++) {
+                const a = corners[i]!;
+                const b = corners[(i + 1) % n]!;
+                const fixed = a.findIndex((p, k) => Math.abs(p - b[k]!) <= PLANE_TOLERANCE);
+                if (fixed < 0 || Math.abs(a[1 - fixed]! - b[1 - fixed]!) <= PLANE_TOLERANCE) continue;
+                const sideAxis = fixed === 0 ? ua : va;
+                const side = a[fixed]!;
+                const wall = ootf.polygons.find(
+                    (wall) =>
+                        wall !== poly &&
+                        wall.indices.every((v) => Math.abs(P(ootf.positions, v, sideAxis) - side) <= PLANE_TOLERANCE) &&
+                        [a, b].every((q) =>
+                            wall.indices.some(
+                                (v) =>
+                                    Math.abs(P(ootf.positions, v, axis) - plane) <= PLANE_TOLERANCE &&
+                                    to2(ootf.positions, v).every((p, k) => Math.abs(p - q[k]!) <= PLANE_TOLERANCE),
+                            ),
+                        ),
+                );
+                if (!wall || offset <= 0) continue;
+                const wallCorners: P2[] = wall.indices.map((v) => [
+                    P(ootf.positions, v, (sideAxis + 1) % 3),
+                    P(ootf.positions, v, (sideAxis + 2) % 3),
+                ]);
+                const direction = -Math.sign(area2(wallCorners));
+                if (!direction) continue;
+                const base = out.positions.length / 3;
+                const src = nearestPaint([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+                const wallHeight = Math.max(
+                    ...wall.indices.map((v) => normalSign * (P(ootf.positions, v, axis) - plane)),
+                );
+                const overlap = Math.min(cell, wallHeight);
+                // Inner arch faces have no recessed wall patch. Join them at the authored edge so the return
+                // still covers the end of the arch when viewed along its side.
+                const wallOffset =
+                    Math.abs(side - box.min[sideAxis]!) <= PLANE_TOLERANCE ||
+                    Math.abs(side - box.max[sideAxis]!) <= PLANE_TOLERANCE
+                        ? back
+                        : 0;
+                const rows = [
+                    { y: plane, sideOffset: wallOffset, uvOffset: offset },
+                    { y: plane - normalSign * offset, sideOffset: 0, uvOffset: 0 },
+                ];
+                // Extend one cell behind the wall patch so raster rounding along its small triangles cannot uncover
+                // the join. Bias the end farther back to keep the overlapping faces from fighting for depth.
+                if (overlap > PLANE_TOLERANCE)
+                    rows.unshift({
+                        y: plane + normalSign * overlap,
+                        sideOffset: wallOffset + back / 4,
+                        uvOffset: offset + overlap,
+                    });
+                const uvs = rows.flatMap(({ y, sideOffset, uvOffset }) =>
+                    [a, b].flatMap((q) => {
+                        const v = [0, 0, 0];
+                        v[axis] = y;
+                        v[ua] = q[0];
+                        v[va] = q[1];
+                        v[sideAxis] = side - direction * sideOffset;
+                        out.positions.push(...v);
+                        const normal = [0, 0, 0];
+                        normal[sideAxis] = direction * 127;
+                        out.normals.push(...normal);
+                        const uvPoint: P2 = [q[0], q[1]];
+                        uvPoint[fixed] = side - direction * uvOffset;
+                        return uvAt(src, uvPoint);
+                    }),
+                );
+                edgeRows[i] = rows.map((_, j) => [base + j * 2, base + j * 2 + 1]);
+                for (let j = 0; j < rows.length - 1; j++) {
+                    const k = j * 2;
+                    for (const indices of [
+                        [k, k + 1, k + 3],
+                        [k, k + 3, k + 2],
+                    ])
+                        out.polygons.push({
+                            flags: src.flags & ~4,
+                            texture: src.texture,
+                            indices: indices.map((v) => base + v),
+                            uvs: indices.flatMap((v) => uvs.slice(v * 2, v * 2 + 2)),
+                        });
+                }
+            }
+            // A recessed return ends away from the adjoining return at a three-way corner. Join their
+            // end profiles using the same vertices so the rasterizer has no open edge between them.
+            const point = (v: number): P2 => [out.positions[v * 3 + ua]!, out.positions[v * 3 + va]!];
+            const same = (a: number, b: number): boolean =>
+                out.positions
+                    .slice(a * 3, a * 3 + 3)
+                    .every((p, k) => Math.abs(p - out.positions[b * 3 + k]!) <= PLANE_TOLERANCE);
+            for (let i = 0; i < n; i++) {
+                const prev = edgeRows[(i + n - 1) % n];
+                const next = edgeRows[i];
+                if (!prev || !next || prev.length !== next.length) continue;
+                const src = nearestPaint(corners[i]!);
+                for (let j = 0; j < prev.length - 1; j++) {
+                    const a = prev[j]![1];
+                    const b = next[j]![0];
+                    const c = next[j + 1]![0];
+                    const d = prev[j + 1]![1];
+                    const triangles = [...(same(a, b) ? [] : [[a, b, c]]), ...(same(c, d) ? [] : [[a, c, d]])];
+                    for (const indices of triangles)
+                        out.polygons.push({
+                            flags: src.flags & ~4,
+                            texture: src.texture,
+                            indices,
+                            uvs: indices.flatMap((v) => uvAt(src, point(v))),
+                        });
+                }
+            }
+        }
+        if (axis !== 1 && back > 0) {
+            const vertical = ua === 1 ? 0 : 1;
+            const floor = lo[vertical]!;
+            const roof = box.max[1]!;
+            // A roofed tile's wall meets the separate terrain floor at the grid plane. Carry the wall patch
+            // across that contact so the backward offset cannot expose the ground behind the wall.
+            if (
+                Math.abs(floor - box.min[1]!) <= PLANE_TOLERANCE &&
+                Math.abs(hi[vertical]! - roof) <= PLANE_TOLERANCE &&
+                ootf.polygons.some((q) =>
+                    q.indices.every((v) => Math.abs(P(ootf.positions, v, 1) - roof) <= PLANE_TOLERANCE),
+                )
+            ) {
+                const top: P2 = [...hi];
+                top[vertical] = Math.min(floor + cell, top[vertical]!);
+                const [x0, y0] = lo;
+                const [x1, y1] = top;
+                emit(
+                    [
+                        [x0, y0],
+                        [x1, y0],
+                        [x1, y1],
+                        [x0, y1],
+                    ],
+                    [(x0 + x1) / 2, (y0 + y1) / 2],
+                    back * 1.25,
+                    floor,
+                );
+            }
+        }
         if (cells && opened === cells) {
             emit(corners.slice(), middle);
             continue;

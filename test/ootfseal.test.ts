@@ -100,6 +100,65 @@ describe('sealPatches', () => {
         expect(sealPatches({ ootf, disc: remake(1, 0.02) }, { cell, back: 0.004 }).polygons).toEqual([]);
     });
 
+    it('joins a recessed ceiling backstop to the wall patch at their shared edge', () => {
+        const tile = {
+            positions: Float32Array.from([0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0]),
+            polygons: [{ indices: [0, 1, 2, 3] }, { indices: [5, 4, 0, 3] }],
+        };
+        const wall = remake(0.5, -0.02);
+        const disc = {
+            positions: Float32Array.from([0, 1.02, 0, 0, 1.02, 1, 1, 1.02, 1, 1, 1.02, 0, ...wall.positions]),
+            polygons: [
+                { flags: 2, texture: 5, indices: [0, 1, 2, 3], uvs: [0, 0, 0, 1, 1, 1, 1, 0] },
+                ...wall.polygons.map((p) => ({ ...p, indices: p.indices.map((v) => v + 4) })),
+            ],
+        };
+        const s = sealPatches({ ootf: tile, disc }, { cell, back: 0.004 });
+        const join = s.polygons.filter((p) => p.texture === 5 && p.indices.every((v) => s.normals[v * 3 + 2] === 127));
+        expect(join).toHaveLength(4);
+        const edge = join.flatMap((p) => p.indices.map((v) => s.positions.slice(v * 3, v * 3 + 3)));
+        expect(edge.filter(([, y, z]) => y === 1 - cell && z === -0.005)).not.toHaveLength(0);
+        expect(
+            edge.every(
+                ([, y, z]) =>
+                    (y === 1 && z === -0.004) ||
+                    (y === 1 - cell && z === -0.005) ||
+                    (Math.abs(y! - 1.022) < 1e-6 && z === 0),
+            ),
+        ).toBe(true);
+        expect(Math.min(...edge.map(([x]) => x!))).toBe(0);
+        expect(Math.max(...edge.map(([x]) => x!))).toBe(1);
+        const foot = s.polygons
+            .filter((p) => p.texture === 3)
+            .flatMap((p) => p.indices.map((v) => s.positions.slice(v * 3, v * 3 + 3)));
+        expect(foot.some(([, y, z]) => y === -0.004 && z === 0.004)).toBe(true);
+        expect(foot.some(([, y, z]) => y === cell && z === -0.005)).toBe(true);
+        expect(foot.some(([x, y]) => x === -0.004 && y === -0.004)).toBe(true);
+
+        const corner = {
+            positions: Float32Array.from([...tile.positions, 0, 0, 1]),
+            polygons: [...tile.polygons, { indices: [4, 6, 1, 0] }],
+        };
+        const joined = sealPatches({ ootf: corner, disc }, { cell, back: 0.004 });
+        expect(
+            joined.polygons.some(
+                (p) =>
+                    p.indices.some((v) => joined.normals[v * 3] === 127) &&
+                    p.indices.some((v) => joined.normals[v * 3 + 2] === 127),
+            ),
+        ).toBe(true);
+        const interior = {
+            positions: Float32Array.from([...tile.positions, 0, 0, -1, 1, 0, -1, 1, 1, -1]),
+            polygons: [...tile.polygons, { indices: [6, 7, 8] }],
+        };
+        const recessed = sealPatches({ ootf: interior, disc }, { cell, back: 0.004 });
+        expect(
+            recessed.polygons.some(
+                (p) => p.texture === 5 && p.indices.some((v) => recessed.positions[v * 3 + 2] === -0.001),
+            ),
+        ).toBe(true);
+    });
+
     it('keeps the OotF winding', () => {
         const s = sealPatches({ ootf, disc: remake(0.5) }, { cell, back: 0 });
         for (const q of s.polygons) {

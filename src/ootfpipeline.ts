@@ -255,7 +255,14 @@ import {
     ownedClassKey,
     relocateClassDefaultReferences,
 } from './ootfclassrefs.ts';
-import { CELL_SIZE, LVL_TYPE_LAYERS, parsePs2Terrain, terrainGroundBelow, terrainHeightAt } from './terrain.ts';
+import {
+    CELL_SIZE,
+    LVL_TYPE_LAYERS,
+    TEX_INVISIBLE,
+    parsePs2Terrain,
+    terrainGroundBelow,
+    terrainHeightAt,
+} from './terrain.ts';
 import {
     footprintBase,
     footprintSamples,
@@ -3517,7 +3524,43 @@ export async function convertOotfLevels(
             asciiLevelTitle(opt.name ? opt.name(pc) : pcLevelName(pc.header))
                 .slice(0, 60)
                 .trim();
-        const terrain = opt.terrainDiscTextures ? pc.terrain : ((procMap ?? tex?.mapTexture)?.terrain ?? pc.terrain);
+        let terrain = opt.terrainDiscTextures ? pc.terrain : ((procMap ?? tex?.mapTexture)?.terrain ?? pc.terrain);
+        if (pc.path.toLowerCase() === 'islands world/rift crystal/rift crystal.lvl') {
+            // These flat cap cells intersect the relief on the Straight01 roofs below. Keep the authored floor
+            // collision above the corridor, and let the installed replacement meshes provide the ceiling artwork.
+            const caps = [
+                { objectId: 978, z: 77 },
+                { objectId: 979, z: 78 },
+            ];
+            terrain = terrain.map((layer) => {
+                if (
+                    layer.id !== 836 ||
+                    layer.originX !== 71 ||
+                    layer.originZ !== 77 ||
+                    layer.width !== 5 ||
+                    layer.height !== 3
+                )
+                    return layer;
+                const cellTexLeft = layer.cellTexLeft.slice();
+                const cellTexRight = layer.cellTexRight.slice();
+                for (const { objectId, z } of caps) {
+                    const roof = pc.list.objects.find((o) => o.id === objectId);
+                    if (
+                        !roof ||
+                        roof.pos[0] !== 74 * CELL_SIZE ||
+                        roof.pos[1] !== 212320 ||
+                        roof.pos[2] !== z * CELL_SIZE
+                    )
+                        continue;
+                    const model = pc.classes.get(roof.dbIndex)?.get(roof.classId)?.model;
+                    const ow = owner(pc, roof.dbIndex);
+                    if (!model || !ow || !builder.discDrawnPositions(ow, model.db, model.id)) continue;
+                    const index = (z - layer.originZ) * layer.width + 73 - layer.originX;
+                    cellTexLeft[index] = cellTexRight[index] = TEX_INVISIBLE;
+                }
+                return { ...layer, cellTexLeft, cellTexRight };
+            });
+        }
         const convertOnce = (): Ps2LevelParts =>
             convertPcLevel(terrain === pc.terrain ? pc : { ...pc, terrain }, {
                 template: { header: tplHeader, classes },
