@@ -1008,6 +1008,13 @@ export function mergeDefaults(
     // exceeds stats row 1/2 and armour above the character level. A clone must not inherit that template restriction.
     const skill = inheritedWeaponSkillField(pc, tpl);
     if (skill >= 0) out[skill] = 0;
+    if (pc.rflClass === LIGHTNING_RFL && pc.name.trim().toLowerCase() === 'lightning trap 01') {
+        // Rift Crystal's PC trial fires along the rotating emitter's facing with zero branch probability.
+        tf.forEach((field, i) => {
+            const name = field.name.trim();
+            if (name === 'Chaotic? (picks random target & direction)' || name === 'Max Nb of Branches') out[i] = 0;
+        });
+    }
     return { data: out, copied, skipped, coverage: valueFields === 0 ? 1 : found / valueFields, same };
 }
 

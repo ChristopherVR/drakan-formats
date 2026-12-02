@@ -83,6 +83,35 @@ describe('ootfclass', () => {
         expect(ENGINE_CLASSES.get(54)?.name).toBe('Level Properties');
     });
 
+    it('preserves the Rift Crystal trial bolt direction, damage, and lifetime', () => {
+        const boltFields: [number, string][] = [
+            [T_INT, 'Damage'],
+            [T_INT, 'Animation Frames'],
+            [T_FLOAT, 'Seconds Per Frame'],
+        ];
+        const pc = cls(
+            1,
+            'Lightning Trap 01',
+            58,
+            [...boltFields, [T_FLOAT, 'Branch Probability (%)']],
+            [40, 3, f32(0.1), 0],
+        );
+        const template = cls(
+            2,
+            'D2 Alt Lightning',
+            58,
+            [
+                ...boltFields,
+                [T_ENUM, 'Seeks targets'],
+                [T_INT, 'Max Nb of Branches'],
+                [T_ENUM, 'Chaotic? (picks random target & direction)'],
+            ],
+            [5, 15, f32(0.03), 1, 4, 1],
+        );
+        expect(mergeDefaults(pc, template).data).toEqual([40, 3, f32(0.1), 1, 0, 0]);
+        expect(mergeDefaults({ ...pc, name: 'Other Lightning' }, template).data).toEqual([40, 3, f32(0.1), 1, 4, 1]);
+    });
+
     it('keeps converted energy doors active until switched off', () => {
         const door = { ...cls(1, 'BarrierForceField', 74, [], []), model: { id: 8, db: 0 } };
         const shield = {
