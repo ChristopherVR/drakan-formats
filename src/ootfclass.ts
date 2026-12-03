@@ -348,6 +348,8 @@ export const CLONE_ADJUST: ReadonlyMap<
     [33, { set: [['Equippable?', 1]] }],
     // PC energy doors stay active until a message turns them off. The PS2 projectile shield template fades after five seconds.
     [74, { set: [['Life Time (0.0 = infinite)', 0]] }],
+    // PC Death Mages can take damage. The PS2 template otherwise grants permanent immunity to every clone.
+    [82, { set: [['Invulnerable?', 0]] }],
     // Combination Lock: forwards the switches' ON to the counters it is linked to.
     [
         123,

@@ -139,6 +139,36 @@ describe('ootfclass', () => {
         expect(shield.data).toEqual([f32(5)]);
     });
 
+    it('keeps converted Death Mages vulnerable and preserves their fade setting', () => {
+        const alpha: [number, string] = [T_FLOAT, 'Maximum Alpha (0-1)'];
+        const pc = { ...cls(1, 'Death Mage', 82, [alpha], [f32(0.2)]), model: { id: 100, db: 0 } };
+        const mage = {
+            ...cls(2, 'Death Mage', 82, [[T_INT, 'Invulnerable?'], alpha], [1, f32(1)]),
+            model: { id: 7, db: 0 },
+        };
+        const body = new Uint8Array(102);
+        const view = new DataView(body.buffer);
+        view.setUint16(0, 5, true);
+        view.setUint16(2, mage.model.id, true);
+        view.setUint16(80, 82, true);
+        view.setUint32(86, 2, true);
+        view.setUint32(90, 2, true);
+        view.setUint32(94, 1, true);
+        view.setUint32(98, f32(1), true);
+        const template: Ps2OdbIn = {
+            dbIndex: 3,
+            file: 'NPCS.ODB',
+            classes: new Map([[mage.id, mage]]),
+            raw: () => joinClassRecord(mage.name, body),
+        };
+        const plan = planClassMapping([{ db: 1, id: pc.id, cls: pc }], [template], {
+            keepOwnModel: () => true,
+            modelFor: () => ({ id: 500, db: 0 }),
+        });
+        expect(plan.resolve(1, pc.id)?.cls.data).toEqual([0, f32(0.2)]);
+        expect(mage.data).toEqual([1, f32(1)]);
+    });
+
     it('merges PC defaults by name and type, ignoring unknown fields', () => {
         const pc = cls(
             1,
