@@ -3,7 +3,7 @@ import { composeBody } from './ootfpropcompose.ts';
 import { DRAGON_POWERUP_RFL, HUD_INDEX_FIELD, breathStandIn, isArenaPowerUp, powerUpHudIndex } from './ootfbreath.ts';
 import { secondaryStandIn } from './ootfsecondary.ts';
 import { buildBowAimMetadata } from './ootfbowaim.ts';
-import { buildCrystalMetadata } from './ootfcrystal.ts';
+import { buildCrystalMetadata, crystalUseMotion } from './ootfcrystal.ts';
 import { requireGenericPropDrawLists, requireRigidWeaponDrawLists } from './ootfpropdraw.ts';
 import { DOOR_AUTO_OPEN_OFF, DOOR_AUTO_OPEN_ON, holdLinkedDoors, sceneAutoOpenDoors } from './ootfdoors.ts';
 import { applyZoneCulls, findZoneCulls } from './ootfzonecull.ts';
@@ -5719,6 +5719,15 @@ export async function convertOotfLevels(
         for (const w of textPlan.warnings.slice(0, 5)) res.warnings.push(`text: ${w}`);
     });
     Object.assign(res.files, ssdFiles);
+    const crystalsPath = 'gameplay/crystals.ini';
+    if (res.files[crystalsPath]) {
+        const motion = await player.addCrystalUseMotion();
+        if (motion) {
+            const table = new TextDecoder().decode(res.files[crystalsPath]);
+            const newline = table.indexOf('\n');
+            res.files[crystalsPath] = strToU8(`${table.slice(0, newline + 1)}animation = ${motion}\n${table.slice(newline + 1)}`);
+        }
+    }
     const playerFiles = await player.files();
     Object.assign(res.files, playerFiles);
     // `hangingHairOverrides` (ootfhair.ts) is not applied: re-weighting the ponytail did not make it hang in scenes and made some
@@ -5831,6 +5840,7 @@ function playerClipBuilder(ps2: OotfPs2Context) {
         return undefined;
     };
     let nextId = (adb?.entries ?? []).reduce((m, e) => (e.type === 0x0501 ? Math.max(m, e.id) : m), 0) + 1;
+    let crystalMotionId: number | undefined;
     const done = new Map<string, number>();
     const entries: { id: number; info: Uint8Array; data: Uint8Array }[] = [];
     // The disc Arokh shares SYSTEM.MOD / .ADB with Rynn: the character record with root joint `arokh` and the most joints.
@@ -5852,6 +5862,16 @@ function playerClipBuilder(ps2: OotfPs2Context) {
         return dragonSkeleton;
     };
     return {
+        async addCrystalUseMotion(): Promise<number | undefined> {
+            if (crystalMotionId) return crystalMotionId;
+            const sk = await ps2Rig();
+            if (!sk || !adb) return undefined;
+            const motion = await crystalUseMotion(adb, sk);
+            if (!motion) return undefined;
+            crystalMotionId = nextId++;
+            entries.push({ id: crystalMotionId, ...motion });
+            return crystalMotionId;
+        },
         /**
          * Arokh's scene clips on the disc dragon (ootfdragon.ts): a PC clip the PC Dragon class names in an animation field
          * plays the disc clip of that field (`native`, PC id -> disc id), every other one is retargeted onto the disc rig as a

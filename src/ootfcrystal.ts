@@ -1,9 +1,39 @@
 import { decodeFieldValue, FIELD_CLASS, fieldBase, fieldIsArray } from './fields.ts';
 import type { OdbClass } from './odb.ts';
 import type { ClassPlan, Ps2OdbIn } from './ootfclass.ts';
+import { sampleClip } from './anim.ts';
+import { parsePs2Anim, writePs2Anim, type Skeleton, type Ps2Key } from './ootfanim.ts';
+import { buildRig, mat12ToQuat } from './skeleton.ts';
+import type { SrscReader } from './srsc.ts';
 
 /** PC Magic Crystal (Fire / Ice / Lightning Crystal): an inventory item whose use casts its `Effect`. */
 export const MAGIC_CRYSTAL_RFL = 91;
+
+/** A two-handed overhead lift adapted from Rynn's native staff raise. Match the use state's 2.7-second clock. */
+export async function crystalUseMotion(adb: SrscReader, skeleton: Skeleton) {
+    const raise = 1984; // MagicStaffImpale
+    const info = adb.find(0x0501, raise);
+    const data = adb.find(0x0502, raise);
+    if (!info || !data || !skeleton.animIds.includes(raise)) return undefined;
+    const source = parsePs2Anim(await adb.readRaw(info), await adb.readRaw(data));
+    const rig = buildRig(skeleton, 0);
+    const tracks = source.tracks.map((track) => ({ ...track, keys: [] as Ps2Key[] }));
+    const duration = 2.7;
+    const lift = 0.9;
+    const ready = 0.94;
+    const release = 1.65;
+    for (let frame = 0; frame <= 81; frame++) {
+        const time = frame / 30;
+        const phase = time <= ready ? time / ready : time <= release ? 1 : (duration - time) / (duration - release);
+        const pose = sampleClip(rig, source, lift * phase);
+        for (const [joint, track] of tracks.entries()) {
+            const mat = pose.subarray(joint * 12, joint * 12 + 12);
+            const pos: Ps2Key['pos'] = track.hasPos ? [mat[9]!, mat[10]!, mat[11]!] : null;
+            track.keys.push({ time, q: mat12ToQuat(mat), pos });
+        }
+    }
+    return writePs2Anim({ ...source, name: 'OotfCrystalUse', duration, flags: 1, tracks });
+}
 
 /** PC effect engines of the crystals and the kind the runtime logs. */
 export const CRYSTAL_EFFECT_KINDS: ReadonlyMap<number, string> = new Map([
