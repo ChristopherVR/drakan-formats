@@ -461,8 +461,8 @@ const CELL = 2048;
  * lock by its Activation Radius; the Islands bell lock hangs about 23,000 units above the bell tower floor, out of reach. The
  * PS2 Use handler only opens a lock the player stands at (it compares the code of a Key, 0x10021, in the inventory), so the lock
  * becomes a Trigger Detector column from the lowest floor under it to its top, centred on it and at least two cells wide, that
- * fires once when Rynn on foot enters it carrying the item (the item converts to a Key class). It sends the lock's "Trigger
- * To Send" to the lock's links, which move from the lock to it; objects that link to the lock reach it too.
+ * fires once when Rynn on foot enters it carrying the item (the item converts to a Key class). It removes the item and sends
+ * the lock's "Trigger To Send" to the lock's links, which move from the lock to it; objects that link to the lock reach it too.
  */
 function questItemLocks(env: PuzzleEnv, rep: PuzzleReport): void {
     const { pc, list } = env;
@@ -509,6 +509,7 @@ function questItemLocks(env: PuzzleEnv, rep: PuzzleReport): void {
             ['Trigger Message', pcFieldNumber(pc, lock, 'Trigger To Send') ?? 1],
             ['Detect Only Once?', 1],
             ['Trigger Only If Carrying Item...', ref],
+            ['Remove Item If Triggered?', 1],
         ]);
         if (!d) continue;
         d.links = [...dst.links];

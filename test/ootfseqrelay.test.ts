@@ -1,6 +1,6 @@
 // Synthetic fixtures only; no game bytes.
 import { describe, expect, it } from 'vitest';
-import { paramValue, type LvlObject, type OdbClass } from '../src/index.ts';
+import { FIELD_BOOL, paramValue, type LvlObject, type OdbClass } from '../src/index.ts';
 import {
     DETECTOR_TASK_TRIGGER_ONLY,
     applyPuzzleLogic,
@@ -152,6 +152,7 @@ describe('ootf quest item locks (issue 5: Islands bell)', () => {
         { type: T_ENUM, name: 'Task' },
         { type: T_ENUM, name: 'Detect Which?' },
         { type: T_CLASS, name: 'Trigger Only If Carrying Item...' },
+        { type: FIELD_BOOL, name: 'Remove Item If Triggered?' },
         { type: T_ENUM, name: 'Initial State' },
         { type: T_ENUM, name: 'Trigger Message' },
         { type: T_ENUM, name: 'Detect Only Once?' },
@@ -170,7 +171,7 @@ describe('ootf quest item locks (issue 5: Islands bell)', () => {
             cellTexRight: new Uint32Array(16).fill(1),
         }) as unknown as TerrainLayer;
 
-    it('turns the lock of a quest item into a carry-gated detector column that takes over its links', () => {
+    it('turns the quest item lock into a detector column that consumes the item and takes over its links', () => {
         const pcLock = cls(3760, 'Bell Hammer Detector', 34, lockFields as never, [20, 0, 1]);
         const pcItem = cls(3172, 'Bell Hammer of Alwarren', 117, itemFields as never, [1, 20]);
         const pcKeyLock = cls(3381, 'lock', 34, lockFields as never, [1, 0, 1]);
@@ -201,7 +202,7 @@ describe('ootf quest item locks (issue 5: Islands bell)', () => {
             ]),
             terrain: [layer(0, 74712), layer(1, 90000)],
         } as unknown as PcLevel;
-        const ps2Det = cls(3050, 'Trigger Detector', 61, detFields as never, [6, 2, 0, 0, 1, 0]);
+        const ps2Det = cls(3050, 'Trigger Detector', 61, detFields as never, [6, 2, 0, 0, 0, 1, 0]);
         const list = {
             objects: [
                 { ...obj(4128, 3, 17228, [4126, 6138]), pos: lock.pos } as LvlObject,
@@ -240,6 +241,7 @@ describe('ootf quest item locks (issue 5: Islands bell)', () => {
         expect(value(d, 'Trigger Message')).toBe(1);
         expect(value(d, 'Detect Only Once?')).toBe(1);
         expect(value(d, 'Trigger Only If Carrying Item...')).toBe((1 << 16) | 16975);
+        expect(value(d, 'Remove Item If Triggered?')).toBe(1);
         expect(d.links).toEqual([4126, 6138]);
         expect(list.objects[0]!.links).toEqual([]);
         expect(list.objects.find((o) => o.id === 7000)!.links).toEqual([4128, d.id]);
