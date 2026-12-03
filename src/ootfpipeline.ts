@@ -5866,7 +5866,7 @@ function playerClipBuilder(ps2: OotfPs2Context) {
             if (crystalMotionId) return crystalMotionId;
             const sk = await ps2Rig();
             if (!sk || !adb) return undefined;
-            const motion = await crystalUseMotion(adb, sk);
+            const motion = await crystalUseMotion(adb, sk, await handHold(sk), await fingerGripPose(sk, buildRig(sk, 0).names));
             if (!motion) return undefined;
             crystalMotionId = nextId++;
             entries.push({ id: crystalMotionId, ...motion });

@@ -501,7 +501,7 @@ function rotationBetween(u: number[], v: number[]): Float32Array {
 }
 
 /** Replaces the left arm keys by a solution that puts the hand on the native grip (see `HandHold`), sampled where the arm moves. */
-function applyHandHold(anim: Ps2Anim, rig: Rig, hold: HandHold): void {
+export function applyHandHold(anim: Ps2Anim, rig: Rig, hold: HandHold): void {
     const { uparm, forearm, hand, weapon } = hold;
     const tU = anim.tracks[uparm];
     const tF = anim.tracks[forearm];

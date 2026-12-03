@@ -2,7 +2,8 @@ import { decodeFieldValue, FIELD_CLASS, fieldBase, fieldIsArray } from './fields
 import type { OdbClass } from './odb.ts';
 import type { ClassPlan, Ps2OdbIn } from './ootfclass.ts';
 import { sampleClip } from './anim.ts';
-import { parsePs2Anim, writePs2Anim, type Skeleton, type Ps2Key } from './ootfanim.ts';
+import { parsePs2Anim, writePs2Anim, type Skeleton, type Ps2Anim, type Ps2Key } from './ootfanim.ts';
+import { applyHandHold, type HandHold } from './ootfretarget.ts';
 import { buildRig, mat12ToQuat } from './skeleton.ts';
 import type { SrscReader } from './srsc.ts';
 
@@ -10,7 +11,12 @@ import type { SrscReader } from './srsc.ts';
 export const MAGIC_CRYSTAL_RFL = 91;
 
 /** A two-handed overhead lift adapted from Rynn's native staff raise. Match the use state's 2.7-second clock. */
-export async function crystalUseMotion(adb: SrscReader, skeleton: Skeleton) {
+export async function crystalUseMotion(
+    adb: SrscReader,
+    skeleton: Skeleton,
+    hold: HandHold | undefined,
+    fingers: ReadonlyMap<number, Ps2Key['q']>,
+) {
     const raise = 1984; // MagicStaffImpale
     const info = adb.find(0x0501, raise);
     const data = adb.find(0x0502, raise);
@@ -19,20 +25,39 @@ export async function crystalUseMotion(adb: SrscReader, skeleton: Skeleton) {
     const rig = buildRig(skeleton, 0);
     const tracks = source.tracks.map((track) => ({ ...track, keys: [] as Ps2Key[] }));
     const duration = 2.7;
-    const lift = 0.9;
+    // Just past full extension, the left arm can reach the shaft with a slight bend in the elbow.
+    const lift = 1.03;
     const ready = 0.94;
     const release = 1.65;
     for (let frame = 0; frame <= 81; frame++) {
         const time = frame / 30;
         const phase = time <= ready ? time / ready : time <= release ? 1 : (duration - time) / (duration - release);
         const pose = sampleClip(rig, source, lift * phase);
+        const close = Math.max(0, (phase - 0.88) / 0.12);
         for (const [joint, track] of tracks.entries()) {
             const mat = pose.subarray(joint * 12, joint * 12 + 12);
             const pos: Ps2Key['pos'] = track.hasPos ? [mat[9]!, mat[10]!, mat[11]!] : null;
-            track.keys.push({ time, q: mat12ToQuat(mat), pos });
+            const q = mat12ToQuat(mat);
+            const grip = fingers.get(joint);
+            if (close > 0 && grip && /^l_/i.test(rig.names[joint]!)) {
+                const sign = q.reduce((dot, x, i) => dot + x * grip[i]!, 0) < 0 ? -1 : 1;
+                const blended = q.map((x, i) => x * (1 - close) + grip[i]! * sign * close);
+                const norm = Math.hypot(...blended);
+                track.keys.push({ time, q: blended.map((x) => x / norm) as Ps2Key['q'], pos });
+            } else {
+                track.keys.push({ time, q, pos });
+            }
         }
     }
-    return writePs2Anim({ ...source, name: 'OotfCrystalUse', duration, flags: 1, tracks });
+    const motion: Ps2Anim = { ...source, name: 'OotfCrystalUse', duration, flags: 1, tracks };
+    if (hold) {
+        // The crystals share a short handle along the weapon's Z axis. Move the sword grip below the right hand,
+        // onto the shaft between that hand and the crystal's pommel.
+        const grip = Float32Array.from(hold.grip);
+        grip[11] = grip[11]! - 0.022;
+        applyHandHold(motion, rig, { ...hold, grip });
+    }
+    return writePs2Anim(motion);
 }
 
 /** PC effect engines of the crystals and the kind the runtime logs. */
