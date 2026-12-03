@@ -176,6 +176,32 @@ save_reclassed_objects = ["1 | ${GM} | 2676 | 3f8 8ac", "1 | ${GM} | 0 | 3f8 8ac
         expect(plan(stored)).toEqual({ revisions, bumped: false });
     });
 
+    it('reissues weapon charge repair once when it can read shorter records', () => {
+        const weapon = { classId: 0x42aa, field: 33, charges: 5, minRecordSize: 590 };
+        const plan = (manifest: string) =>
+            planSaveRevisions(
+                readSaveRevisions(manifest),
+                true,
+                new Map(),
+                [],
+                [],
+                new Map(),
+                new Map(),
+                [],
+                [],
+                [weapon],
+            );
+        const { revisions, bumped } = plan('save_revision = 9\nsave_restored_weapon_charges = ["7 | * | 42aa 33 5"]');
+        expect(bumped).toBe(true);
+        expect(revisions.restoredWeaponCharges).toEqual([{ ...weapon, revision: 10 }]);
+        const rule = formatSaveRestoredWeaponCharges(revisions.restoredWeaponCharges[0]!);
+        expect(rule).toBe('10 | * | 42aa 33 5 590');
+        expect(plan(`save_revision = 10\nsave_restored_weapon_charges = ["${rule}"]`)).toEqual({
+            revisions,
+            bumped: false,
+        });
+    });
+
     it('opens one revision for missing weapon charges and preserves it on rebuild', () => {
         const weapon = { classId: 0x448a, field: 33, charges: 5 };
         const previous = readSaveRevisions('save_revision = 7\n');

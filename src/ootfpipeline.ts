@@ -2583,6 +2583,24 @@ export async function convertOotfLevels(
             };
             requireGenericPropDrawLists(plan, drawOwner);
             requireRigidWeaponDrawLists(plan, drawOwner);
+            // The longbow and the ring have their broad face in the XY plane.
+            const longBowModel = ps2WeaponModels.get(modelKey('Wood Bow:  Long'));
+            const specifyAxes = 'Specify Orientation Axes for Inventory?';
+            for (const target of plan.synthesized) {
+                const model = target.cls.model;
+                if (!model || drawOwner(target.file, model.db) !== builder) continue;
+                const longBow = target.rfl === 79 && model.id === longBowModel;
+                const ring = target.rfl === 89 && modelKey(target.name) === 'ringofinvisibility';
+                if (!longBow && !ring) continue;
+                if (classFieldDefault(target.cls, classFieldIndex(target.cls, specifyAxes)) !== 0) continue;
+                res.warnings.push(
+                    ...setSynthesizedDefaults(target, [
+                        [specifyAxes, 1],
+                        ['Up Axis for Inventory', 1], // Y
+                        ['Side Axis for Inventory', 0], // X
+                    ]),
+                );
+            }
         }
         if (plan) {
             // PC clips retargeted onto the PS2 rig of a name-mapped creature replace the PS2 clips of the same name.

@@ -82,7 +82,8 @@ export function saveWeaponChargeDefaults(
         const field = cls.fields.findIndex((field) => field.name === SECONDARY_CHARGES_FIELD);
         const charges = cls.data[field];
         if (cls.data[secondary] && charges !== undefined && charges <= 0x7fffffff) {
-            weapons.push({ classId, field, charges });
+            // A carried melee item can serialize in 590 bytes when it has no object overrides.
+            weapons.push({ classId, field, charges, minRecordSize: 590 });
         }
     }
     return weapons.sort((a, b) => a.classId - b.classId);

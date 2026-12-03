@@ -266,9 +266,9 @@ export const isArrowFlame = (cls: OdbClass): boolean => cls.rflClass === 67 && A
  * Substituted PC engine ids whose clone gets the converted PC model instead of the template's: the Pirate Ship (a spline
  * vehicle on the PC) becomes a static Ground Object showing the ship, a Pressure Plate (29) whose native record could not
  * be written (see `PRESSURE_PLATE_FIELDS`) a static plate that cannot be pressed, and the Bell Hammer (117) a Key that
- * shows the hammer.
+ * shows the hammer. A Magic Crystal (91) keeps its element's model while using the mana power-up class.
  */
-export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 130, 88, 100, 101, 29, 117]);
+export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 130, 88, 91, 100, 101, 29, 117]);
 
 /** Engine id of the Fader on both platforms. */
 export const FADER_RFL = 136;

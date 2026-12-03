@@ -92,6 +92,7 @@ export interface SaveWeaponCharges {
     classId: number;
     field: number;
     charges: number;
+    minRecordSize?: number;
 }
 
 export interface SaveRestoredWeaponCharges extends SaveWeaponCharges {
@@ -147,7 +148,8 @@ export function formatSaveRestoredNpcWeapon(r: SaveRestoredNpcWeapon): string {
 }
 
 export function formatSaveRestoredWeaponCharges(r: SaveRestoredWeaponCharges): string {
-    return `${r.revision} | * | ${hex(r.classId)} ${r.field} ${r.charges}`;
+    const size = r.minRecordSize === undefined ? '' : ` ${r.minRecordSize}`;
+    return `${r.revision} | * | ${hex(r.classId)} ${r.field} ${r.charges}${size}`;
 }
 
 /**
@@ -299,14 +301,22 @@ export function readSaveRevisions(manifest: string): SaveRevisions {
     }
     const restoredWeaponCharges: SaveRestoredWeaponCharges[] = [];
     for (const line of tomlStrings(manifest, 'save_restored_weapon_charges')) {
-        const parts = /^\s*(\d+)\s*\|\s*\*\s*\|\s*([0-9a-f]{1,4})\s+(\d+)\s+(\d+)\s*$/i.exec(line);
+        const parts = /^\s*(\d+)\s*\|\s*\*\s*\|\s*([0-9a-f]{1,4})\s+(\d+)\s+(\d+)(?:\s+(\d+))?\s*$/i.exec(line);
         if (!parts) continue;
         const rev = Number(parts[1]);
         const classId = parseInt(parts[2]!, 16);
         const field = Number(parts[3]);
         const charges = Number(parts[4]);
+        const minRecordSize = parts[5] === undefined ? undefined : Number(parts[5]);
+        if (minRecordSize !== undefined && (minRecordSize < 590 || minRecordSize > 0xffff)) continue;
         if (rev > 0 && rev <= revision && classId && field <= 0xffff && charges <= 0x7fffffff)
-            restoredWeaponCharges.push({ revision: rev, classId, field, charges });
+            restoredWeaponCharges.push({
+                revision: rev,
+                classId,
+                field,
+                charges,
+                ...(minRecordSize === undefined ? {} : { minRecordSize }),
+            });
     }
     return { revision, added, replaced, relinked, resetTogglers, reclassed, restoredNpcWeapons, restoredWeaponCharges };
 }
@@ -407,8 +417,10 @@ export function planSaveRevisions(
             restoredNpcWeapons.push({ ...weapon, revision: next });
     const restoredWeaponCharges = previous.restoredWeaponCharges.map((r) => ({ ...r }));
     for (const weapon of weaponCharges) {
-        if (!restoredWeaponCharges.some((r) => r.classId === weapon.classId))
-            restoredWeaponCharges.push({ ...weapon, revision: next });
+        const old = restoredWeaponCharges.find((r) => r.classId === weapon.classId);
+        if (!old) restoredWeaponCharges.push({ ...weapon, revision: next });
+        else if (weapon.minRecordSize !== undefined && weapon.minRecordSize < (old.minRecordSize ?? 594))
+            Object.assign(old, weapon, { revision: next });
     }
     const bumped =
         added.some((a) => a.revision === next) ||
