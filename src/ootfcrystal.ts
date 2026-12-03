@@ -4,7 +4,7 @@ import type { ClassPlan, Ps2OdbIn } from './ootfclass.ts';
 import { sampleClip } from './anim.ts';
 import { parsePs2Anim, writePs2Anim, type Skeleton, type Ps2Anim, type Ps2Key } from './ootfanim.ts';
 import { applyHandHold, type HandHold } from './ootfretarget.ts';
-import { buildRig, mat12ToQuat } from './skeleton.ts';
+import { buildRig, invertMat12, localToWorld, mat12ToQuat, mulMat12, quatToMat12 } from './skeleton.ts';
 import type { SrscReader } from './srsc.ts';
 
 /** PC Magic Crystal (Fire / Ice / Lightning Crystal): an inventory item whose use casts its `Effect`. */
@@ -23,6 +23,9 @@ export async function crystalUseMotion(
     if (!info || !data || !skeleton.animIds.includes(raise)) return undefined;
     const source = parsePs2Anim(await adb.readRaw(info), await adb.readRaw(data));
     const rig = buildRig(skeleton, 0);
+    const rightHand = rig.names.findIndex((name) => name.toLowerCase() === 'rhand');
+    const rightWeapon = rig.names.findIndex((name) => name.toLowerCase() === 'rweapon');
+    const rightForearm = rightHand < 0 ? -1 : rig.parents[rightHand]!;
     const tracks = source.tracks.map((track) => ({ ...track, keys: [] as Ps2Key[] }));
     const duration = 2.7;
     // Just past full extension, the left arm can reach the shaft with a slight bend in the elbow.
@@ -34,6 +37,20 @@ export async function crystalUseMotion(
         const phase = time <= ready ? time / ready : time <= release ? 1 : (duration - time) / (duration - release);
         const pose = sampleClip(rig, source, lift * phase);
         const close = Math.max(0, (phase - 0.88) / 0.12);
+        const turn = Math.max(0, (phase - 0.7) / 0.3);
+        if (turn > 0 && rightForearm >= 0 && rightWeapon >= 0) {
+            const world = localToWorld(rig, pose);
+            const frame = (joint: number) => world.subarray(joint * 12, joint * 12 + 12);
+            const weapon = frame(rightWeapon);
+            // Turn the weapon's forward axis towards vertical while keeping the right wrist at the top of its arc.
+            const weight = turn * turn * (3 - 2 * turn);
+            const halfAngle = (Math.atan2(-weapon[8]!, weapon[7]!) * weight) / 2;
+            const rotation = quatToMat12([Math.sin(halfAngle), 0, 0, Math.cos(halfAngle)], [0, 0, 0]);
+            const hand = frame(rightHand);
+            const upright = mulMat12(hand, rotation);
+            upright.set(hand.subarray(9), 9);
+            pose.set(mulMat12(upright, invertMat12(frame(rightForearm))), rightHand * 12);
+        }
         for (const [joint, track] of tracks.entries()) {
             const mat = pose.subarray(joint * 12, joint * 12 + 12);
             const pos: Ps2Key['pos'] = track.hasPos ? [mat[9]!, mat[10]!, mat[11]!] : null;
