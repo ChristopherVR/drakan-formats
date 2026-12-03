@@ -13,6 +13,7 @@
 //   * Level order = the string id in the level header (`<0x9000>Ruined Village` ... `<0x900b>Rift World`); the intro level has
 //     none and plays first. Interface.odb names the flow: "Intro Level Filename" -> "First Level Filename".
 
+import { pcPlayerStartHeight } from './convert.ts';
 import { cp1252Byte } from './xdb.ts';
 import { encodeXdbString } from './xdbwrite.ts';
 import {
@@ -239,12 +240,8 @@ function rynnStart(pc: PcLevel): Vec3 | null {
     for (const o of pc.list.objects) {
         const cls = pc.classes.get(o.dbIndex)?.get(o.classId);
         if (cls?.name.trim().toLowerCase() === 'rynn' || (cls && !named && cls.rflClass === RFL_PLAYER)) {
-            // The converted level starts Rynn 400 units over the ground under the PC start (convert.ts); the arrival marker has to
-            // match, or the respawned player hangs at the raw PC height (inside the rock or high in the sky) and the camera with her.
-            const p: Vec3 = [...o.pos];
-            const g = terrainGroundBelow(pc.terrain, p[0], p[2], p[1]);
-            if (Number.isFinite(g)) p[1] = g + 400;
-            return p;
+            const [x, , z] = o.pos;
+            return [x, pcPlayerStartHeight(pc.terrain, o.pos), z];
         }
     }
     return null;

@@ -47,6 +47,7 @@ import {
 } from './terrainblob.ts';
 import {
     CELL_FLAG_BACKSLASH,
+    CELL_SIZE,
     LVL_TYPE_LAYERS,
     TEX_HOLE,
     TEX_INVISIBLE,
@@ -363,12 +364,7 @@ export function convertPcLevel(pc: PcLevel, opt: ConvertOptions): Ps2LevelParts 
             data: [],
             params: [],
         };
-        if (t.cls.name === 'Rynn') {
-            // The PC start can hang well above the ground (Relic: 17000 units); the PS2 engine lets Rynn fall and the
-            // fall kills her (in-game test), so she starts just over the terrain.
-            const g = terrainGroundBelow(pc.terrain, dst.pos[0], dst.pos[2], dst.pos[1]);
-            if (Number.isFinite(g)) dst.pos[1] = g + 400;
-        }
+        if (t.cls.name === 'Rynn') dst.pos[1] = pcPlayerStartHeight(pc.terrain, dst.pos);
         out.push(dst);
         if (!placeholder) keep.push({ src, dst, fields: t.cls.fields, t });
     }
@@ -722,6 +718,44 @@ function triangleVertices(w: number, x: number, z: number, backslash: boolean): 
 }
 
 const isHoleRef = (t: number): boolean => t === TEX_HOLE || t === TEX_INVISIBLE;
+
+/** Keep authored drops into swimmable water. Dry starts can safely settle from just above the floor. */
+export function pcPlayerStartHeight(
+    layers: readonly TerrainLayer[],
+    [x, y, z]: readonly [number, number, number],
+): number {
+    const ground = terrainGroundBelow(layers, x, z, y);
+    if (!Number.isFinite(ground)) return y;
+    const groundedStart = ground + 400;
+    // Shallow approaches such as the Rift Crystal entrance still use the floor.
+    const minSwimDepth = CELL_SIZE / 2;
+    for (const layer of layers) {
+        if (layer.type !== LAYER_TYPE_WATER) continue;
+        const surface = layerHeightAt(layer, x, z);
+        if (!(surface - ground >= minSwimDepth && surface < y)) continue;
+
+        const gridX = x / CELL_SIZE - layer.originX;
+        const gridZ = z / CELL_SIZE - layer.originZ;
+        const cellX = Math.min(Math.floor(gridX), layer.width - 1);
+        const cellZ = Math.min(Math.floor(gridZ), layer.height - 1);
+        const cell = cellZ * layer.width + cellX;
+        const backslash = (layer.cellFlags[cell]! & CELL_FLAG_BACKSLASH) !== 0;
+        const fx = gridX - cellX;
+        const fz = gridZ - cellZ;
+        const left = backslash ? fx < fz : 1 - fx > fz;
+        const texture = left ? layer.cellTexLeft[cell]! : layer.cellTexRight[cell]!;
+        if (isHoleRef(texture)) continue;
+        const vertices = triangleVertices(layer.width, cellX, cellZ, backslash)[left ? 0 : 1];
+        if (
+            vertices.every((vertex) => {
+                const kind = layer.vertexFlags[vertex]! & 0xff;
+                return kind >= 1 && kind <= PC_VERTEX_WATER_LAST;
+            })
+        )
+            return y;
+    }
+    return groundedStart;
+}
 
 /** PC shore tiles can store one rock triangle in the water layer and its matching half on the floor. */
 function restoreSplitShoreTiles(layers: TerrainLayer[]): TerrainLayer[] {

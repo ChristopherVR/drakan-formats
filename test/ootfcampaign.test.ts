@@ -137,6 +137,60 @@ describe('planCampaign', () => {
     const plan = planCampaign(fixture());
     const by = (needle: string) => plan.levels.find((l) => l.path.includes(needle))!;
 
+    it.each([
+        { kind: 49, surface: 2300, height: 3700 },
+        { kind: 49, surface: 1800, height: 1400 },
+        { kind: 0, surface: 2300, height: 1400 },
+    ])('places a one-way arrival at $height with a $surface surface of kind $kind', ({ kind, surface, height }) => {
+        const levels = fixture();
+        const destination = levels[4]!;
+        destination.list.objects[0]!.pos = [100, 3700, 300];
+        const floor: TerrainLayer = {
+            index: 0,
+            id: 1,
+            width: 1,
+            height: 1,
+            type: 0,
+            originX: 0,
+            originZ: 0,
+            worldHeight: 1000,
+            name: 'Pool floor',
+            flags: 0,
+            lightDirection: 0,
+            lightAscension: 0,
+            lightColor: 0,
+            ambientColor: 0,
+            lightDropoff: 0,
+            visible: [0, 1],
+            heights: new Float32Array(4).fill(1000),
+            vertexFlags: new Uint16Array(4),
+            vertexMask: new Uint8Array(4),
+            cellFlags: new Uint16Array(1),
+            cellTexLeft: Uint32Array.of(1),
+            cellTexRight: Uint32Array.of(1),
+            cellUv: new Uint16Array(8),
+            source: 'pc',
+        };
+        destination.terrain = [
+            floor,
+            {
+                ...floor,
+                index: 1,
+                id: 2,
+                type: 2,
+                name: 'Pool surface',
+                worldHeight: surface,
+                heights: new Float32Array(4).fill(surface),
+                vertexFlags: new Uint16Array(4).fill(kind),
+            },
+        ];
+
+        const planned = planCampaign(levels).levels.find((l) => l.path === destination.path)!;
+        const arrival = planned.exits.find((e) => e.reason === 'arrival')!;
+        expect(planned.rynn).toEqual([100, height, 300]);
+        expect(arrival.pos).toEqual([100, height, 300]);
+    });
+
     it('orders by header string id with the unnamed intro first and titles with unique 8.3 stems', () => {
         expect(plan.levels.map((l) => l.displayName)).toEqual([
             'Intro',
