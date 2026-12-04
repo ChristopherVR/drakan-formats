@@ -126,6 +126,14 @@ describe('fitting an authored mesh on a PC model', () => {
         expect(top[0]!.j).toBe(1);
     });
 
+    it('uses an authored joint for a pinned vertex and still transfers nearby weights', () => {
+        const model = { ...authoredTetra(), weights: [['head', 1], null, null, null] };
+        expect(authoredProblem(model)).toBeNull();
+        const fit = fitAuthored(model, pcTetra(), skeleton);
+        expect(fit.weights[0]).toEqual([{ j: 1, w: 1 }]);
+        expect(fit.weights[1]).toEqual([{ j: 0, w: 1 }]);
+    });
+
     it('places the mesh on the PC box by height', () => {
         const a = authoredTetra();
         const doubled = { ...a, positions: a.positions.map((v) => v * 2) };

@@ -78,8 +78,8 @@ export interface AuthoredModel {
     uvs?: number[];
     /** Decoded `image` slot pictures by file name; attached by the loader (CLI, editor), not stored in the file. */
     images?: Record<string, RgbaImage>;
-    /** Optional own weights: per vertex [joint name, weight, joint name, weight ...]. */
-    weights?: (string | number)[][];
+    /** Optional own weights: per vertex [joint name, weight, ...], or null to transfer from the PC mesh. */
+    weights?: ((string | number)[] | null)[];
 }
 
 export interface AuthoredFit {
@@ -551,38 +551,34 @@ export function fitAuthored(
     // weights
     const nv = positions.length / 3;
     const parents = jointParents(skeleton);
-    let weights: VertexWeights[];
-    if (m.weights) {
-        weights = m.weights.map((list) => {
+    const weights: VertexWeights[] = [];
+    for (let i = 0; i < nv; i++) {
+        const list = m.weights?.[i];
+        if (list) {
             const acc: VertexWeights = [];
             for (let k = 0; k + 1 < list.length; k += 2) {
                 const j = byName.get(String(list[k]).trim().toLowerCase());
                 if (j !== undefined) acc.push({ j, w: Number(list[k + 1]) });
             }
-            return mixWeights(acc, acc);
-        });
-    } else {
-        weights = [];
-        for (let i = 0; i < nv; i++) {
-            const hit = nearest(at(positions, i), () => true);
-            if (!hit) {
-                weights.push([{ j: 0, w: 1 }]);
-                continue;
-            }
-            const [a, b, c] = pcTris[hit.t]!.v;
-            const acc = new Map<number, number>();
-            [a, b, c].forEach((v, k) => {
-                for (const x of pc.weights[v] ?? []) acc.set(x.j, (acc.get(x.j) ?? 0) + x.w * hit.bary[k]!);
-            });
-            const list = [...acc].map(([j, w]) => ({ j, w }));
-            const mixed = mixWeights(list, list);
-            const poses = opts.poses ?? [];
-            weights.push(
-                poses.length
-                    ? poseFittedWeights(at(positions, i), [a, b, c], hit.bary, pc, poses, parents, mixed)
-                    : mixed,
-            );
+            weights.push(mixWeights(acc, acc));
+            continue;
         }
+        const hit = nearest(at(positions, i), () => true);
+        if (!hit) {
+            weights.push([{ j: 0, w: 1 }]);
+            continue;
+        }
+        const [a, b, c] = pcTris[hit.t]!.v;
+        const acc = new Map<number, number>();
+        [a, b, c].forEach((v, k) => {
+            for (const x of pc.weights[v] ?? []) acc.set(x.j, (acc.get(x.j) ?? 0) + x.w * hit.bary[k]!);
+        });
+        const sampled = [...acc].map(([j, w]) => ({ j, w }));
+        const mixed = mixWeights(sampled, sampled);
+        const poses = opts.poses ?? [];
+        weights.push(
+            poses.length ? poseFittedWeights(at(positions, i), [a, b, c], hit.bary, pc, poses, parents, mixed) : mixed,
+        );
     }
 
     // polygons: texture and UVs from the nearest PC triangle of the slot (or along rays from a radial joint), PC winding
