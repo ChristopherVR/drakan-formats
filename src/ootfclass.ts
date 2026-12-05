@@ -178,6 +178,7 @@ export function engineClassInfo(rfl: number): EngineClassInfo | undefined {
 export const PS2_SUBSTITUTES: ReadonlyMap<number, number> = new Map([
     // On PS2 engine 42 is an instantaneous flak weapon. The PC ice shot travels like a weapon projectile.
     [42, 8],
+    [108, 8],
     [88, 49],
     [100, 30],
     [101, 30],
@@ -218,19 +219,20 @@ export const PRESSURE_PLATE_FIELDS: readonly string[] = [
 ];
 
 /** PC engine ids whose PS2 class is cloned even though the PS2 has another class under the same number. */
-export const FORCED_SUBSTITUTES: ReadonlySet<number> = new Set([42, 144, 92, 117]);
+export const FORCED_SUBSTITUTES: ReadonlySet<number> = new Set([42, 108, 144, 92, 117]);
 
-// These effect families also appear in unrelated attacks. Limit conversion to the audited ice breath and arrow chains.
+// These effect families also appear in unrelated attacks. Limit conversion to audited projectile chains.
 const ARROW_FLAME_NAME = /^arrow fire$/i;
 const PROJECTILE_EFFECT_CLASSES: ReadonlyMap<number, { pattern: RegExp; name: string; kind: EngineClassInfo['kind'] }> =
     new Map([
         [42, { pattern: /^(?:main|wereok) ice weapon$/i, name: 'Ice Projectile', kind: 'weapon' }],
+        [108, { pattern: /^(?:Main|Alternative) Magma Shot$/i, name: 'Magma Projectile', kind: 'weapon' }],
         [67, { pattern: ARROW_FLAME_NAME, name: 'Flame Effect', kind: 'fx' }],
         [
             106,
             {
                 pattern:
-                    /^(?:ice fallout trail link 1|(?:flame|explosive|ice) arrow trail link|(?:[em]|g e) bow trail link 01)$/i,
+                    /^(?:ice fallout trail link 1|(?:main|alternative|follower) magma trail link|(?:flame|explosive|ice) arrow trail link|(?:[em]|g e) bow trail link 01)$/i,
                 name: 'Projectile Trail Link',
                 kind: 'fx',
             },
@@ -239,7 +241,7 @@ const PROJECTILE_EFFECT_CLASSES: ReadonlyMap<number, { pattern: RegExp; name: st
             107,
             {
                 pattern:
-                    /^(?:ice fallout trail 1|(?:flame|explosive|ice) arrow trail|(?:[em]|g e) bow trail 01(?:\(m\))?)$/i,
+                    /^(?:ice fallout trail 1|(?:main|alternative|follower) magma\s*trail|(?:flame|explosive|ice) arrow trail|(?:[em]|g e) bow trail 01(?:\(m\))?)$/i,
                 name: 'Projectile Trail',
                 kind: 'fx',
             },
@@ -247,12 +249,13 @@ const PROJECTILE_EFFECT_CLASSES: ReadonlyMap<number, { pattern: RegExp; name: st
         [
             122,
             {
-                pattern: /^(?:alt ice follower [12]|m follower 0[1-6]|(?:g )?e follower 0[1-4](?: \(m\))?)$/i,
+                pattern:
+                    /^(?:alt ice follower [12]|(?:main magma follower|magma follower [1-4])|m follower 0[1-6]|(?:g )?e follower 0[1-4](?: \(m\))?)$/i,
                 name: 'Following Projectile',
                 kind: 'weapon',
             },
         ],
-        [125, { pattern: /^(?:bow|gbow) explosion flash$/i, name: 'Flash', kind: 'fx' }],
+        [125, { pattern: /^(?:(?:bow|gbow) explosion flash|magma flash)$/i, name: 'Flash', kind: 'fx' }],
     ]);
 
 const isArrowLight = (cls: OdbClass): boolean =>
@@ -267,7 +270,7 @@ export const isArrowFlame = (cls: OdbClass): boolean => cls.rflClass === 67 && A
  * be written (see `PRESSURE_PLATE_FIELDS`) a static plate that cannot be pressed, and the Bell Hammer (117) a Key that
  * shows the hammer. A Magic Crystal (91) keeps its element's model while using the mana power-up class.
  */
-export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 130, 88, 91, 92, 100, 101, 29, 117]);
+export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 108, 130, 88, 91, 92, 100, 101, 29, 117]);
 
 /** Engine id of the Fader on both platforms. */
 export const FADER_RFL = 136;
@@ -1287,7 +1290,8 @@ export function planClassMapping(pc: readonly PcClassIn[], ps2: readonly Ps2OdbI
                 continue;
             }
         }
-        const sub = rfl === 42 && !effectMatch ? undefined : substituteFor(cls, opt.substituteEngineId);
+        const sub =
+            (rfl === 42 || rfl === 108) && !effectMatch ? undefined : substituteFor(cls, opt.substituteEngineId);
         if ((!cands.length || FORCED_SUBSTITUTES.has(rfl) || modelFader) && sub !== undefined) {
             cands = byRfl.get(sub) ?? [];
             substituted = cands.length > 0;

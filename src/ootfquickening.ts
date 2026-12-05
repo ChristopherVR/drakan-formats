@@ -14,9 +14,11 @@ import { view } from './bytes.ts';
 import type { PcAction, PcSequence } from './ootfseq.ts';
 
 const TRANSFORM_ACTION = 0;
+const ANIMATION_ACTION = 1;
 const MESSAGE_ACTION = 7;
 const ON = 4097;
 const OFF = 4098;
+const TAKEOFF_KEY_WINDOW = 1 / 30;
 
 /** Position words of a PC transform key (quat xyzw, then x y z). */
 const keyPosition = (x: PcAction): [number, number, number] => {
@@ -40,13 +42,14 @@ function messageAt(time: number, code: number): PcAction {
 
 /**
  * For each Quickening Effect the scene messages (keys of `generatorOf`, PC object ids) one more actor, its generator:
- * moved to where the scene's dragon (an actor of `dragons`) is at that message (his last key at or before it, else his
- * first), sent On then, and Off at the scene's last action. Scenes without both actors are returned unchanged.
+ * moved to the scene dragon's transform, sent On, then sent Off at the scene's last action. A transform immediately
+ * after the message can be the takeoff cut, as in Volcanic. Start the effect at that airborne key.
  */
 export function quickeningAtDragon(
     seq: PcSequence,
     generatorOf: ReadonlyMap<number, number>,
     dragons: ReadonlySet<number>,
+    magmaPickup?: number,
 ): PcSequence {
     if (!generatorOf.size || !dragons.size) return seq;
     const arokh = seq.actors.find((a) => a.actorType === 1 && dragons.has(a.objectId));
@@ -55,15 +58,35 @@ export function quickeningAtDragon(
     const end = Math.max(0, ...seq.actors.flatMap((a) => a.actions.map((x) => x.time)));
     let next = seq.actors.reduce((m, a) => Math.max(m, a.id), 0) + 1;
     const add = [];
+    let actors = seq.actors;
     for (const a of seq.actors) {
         const generator = a.actorType === 1 ? generatorOf.get(a.objectId) : undefined;
         if (generator === undefined || seq.actors.some((b) => b.actorType === 1 && b.objectId === generator)) continue;
         const start = a.actions.filter((x) => x.type === MESSAGE_ACTION).sort((p, q) => p.time - q.time)[0];
         if (!start) continue;
-        const key = [...keys].reverse().find((k) => k.time <= start.time) ?? keys[0]!;
-        const actions = [transformAt(start.time, keyPosition(key)), messageAt(start.time, ON)];
-        if (end > start.time) actions.push(messageAt(end, OFF));
+        const cut = keys.find((k) => k.time >= start.time && k.time - start.time <= TAKEOFF_KEY_WINDOW);
+        const key = cut ?? [...keys].reverse().find((k) => k.time <= start.time) ?? keys[0]!;
+        const at = cut?.time ?? start.time;
+        const actions = [transformAt(at, keyPosition(key)), messageAt(at, ON)];
+        if (end > at) actions.push(messageAt(end, OFF));
         add.push({ ...a, name: `${a.name} Bolts`, id: next++, objectId: generator, actions });
+        if (seq.name !== '9.6b' || magmaPickup === undefined || !arokh || !cut) continue;
+
+        // Volcanic briefly gives Arokh back to the controller before the aerial cut. Restart the authored hover
+        // after that handoff, which can replace it with a ground animation. The scene can reach the cut through
+        // its own detector without the dragon first crossing the detector that reveals the crystal.
+        const hover = arokh.actions
+            .filter((x) => x.type === ANIMATION_ACTION && x.time < at && view(x.payload).getUint32(0, true) === 0)
+            .sort((p, q) => q.time - p.time)[0];
+        if (hover)
+            actors = actors.map((b) => (b === arokh ? { ...b, actions: [...b.actions, { ...hover, time: at }] } : b));
+        add.push({
+            ...a,
+            name: 'Magma crystal release',
+            id: next++,
+            objectId: magmaPickup,
+            actions: [messageAt(0, ON)],
+        });
     }
-    return add.length ? { ...seq, actors: [...seq.actors, ...add] } : seq;
+    return add.length ? { ...seq, actors: [...actors, ...add] } : seq;
 }

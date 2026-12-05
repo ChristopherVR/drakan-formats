@@ -2298,12 +2298,12 @@ export async function convertOotfLevels(
                         const pc = container ? ownedClasses.get(ownedClassKey(container, ref & 0xffff)) : undefined;
                         if (
                             target.rfl === DRAGON_POWERUP_RFL &&
-                            fieldName === 'Weapon' &&
-                            pc?.name.trim() === 'Main Ice Weapon' &&
+                            ((fieldName === 'Weapon' && pc?.name.trim() === 'Main Ice Weapon') ||
+                                ((fieldName === 'Weapon' || fieldName === 'Alt. Weapon') && pc?.rflClass === 108)) &&
                             source &&
                             isArenaPowerUp(source, ow)
                         )
-                            return { ref: 0, note: 'the arena host supplies the primary ice attack' };
+                            return { ref: 0, note: 'the arena host supplies this breath attack' };
                         const hit = secondaryStandIn(target, fieldName, pc, ps2Odbs);
                         return hit
                             ? {
@@ -4063,6 +4063,8 @@ export async function convertOotfLevels(
                                     ),
                                     new Map((quickeningGenerators.get(pc) ?? []).map((q) => [q.effect, q.generator])),
                                     rflObjects(28),
+                                    pickupGenerators.get(pc)?.find((g) => g.inert.name === 'Magma Quickening Power up')
+                                        ?.generator,
                                 ),
                             ),
                         usedIds: used,
