@@ -264,6 +264,30 @@ const isArrowLight = (cls: OdbClass): boolean =>
 
 export const isArrowFlame = (cls: OdbClass): boolean => cls.rflClass === 67 && ARROW_FLAME_NAME.test(cls.name.trim());
 
+/** Engine id of the particle trail ("Moving Particles"; the PC weapon glows "RuneBlade Glow", "Atimars Blade Glow" ...). */
+export const PARTICLE_TRAIL_RFL = 83;
+
+/**
+ * PAL draws a particle trail's sprites from the class "Textures" list, not from the class model: every disc trail a weapon
+ * glows with ("Iron/G Great Sword Glow", "Godfist : Glow") is model-less with one texture. A PC trail names no textures; its
+ * model (a sprite card such as FX "sparkle01") carries them. Clones take the disc "Frost Sword" template (a model and an
+ * empty list), so every converted trail spawned invisible particles: the Runeblade lost the blue sparkles along its
+ * blade and guard (journal 2026-12-06/ootf-runeblade-glow.md). Returns the clone's data with `refs` as its Textures list,
+ * or null when it is no trail, its template has no such list, or the list already names textures.
+ */
+export function particleTrailTextures(
+    clone: Pick<Synthesized, 'rfl' | 'cls'>,
+    refs: readonly number[],
+): number[] | null {
+    if (clone.rfl !== PARTICLE_TRAIL_RFL || !refs.length) return null;
+    const fields = clone.cls.fields ?? [];
+    const j = fields.findIndex((f) => f.name.trim().toLowerCase() === 'textures');
+    const data = clone.cls.data;
+    if (j < 0 || !data || j >= data.length || !fieldIsArray(fields[j]!.type)) return null;
+    if (data[j]! >>> 16) return null;
+    return [...data.slice(0, j), ((refs.length << 16) | data.length) >>> 0, ...data.slice(j + 1), ...refs];
+}
+
 /**
  * Substituted PC engine ids whose clone gets the converted PC model instead of the template's: the Pirate Ship (a spline
  * vehicle on the PC) becomes a static Ground Object showing the ship, a Pressure Plate (29) whose native record could not

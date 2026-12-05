@@ -19,7 +19,9 @@ import {
     levelPropertiesParams,
     mergeDefaults,
     patchRecordModel,
+    PARTICLE_TRAIL_RFL,
     PS2_SUBSTITUTES,
+    particleTrailTextures,
     planClassMapping,
     substituteFor,
     type Ps2OdbIn,
@@ -1149,5 +1151,29 @@ describe('ootfclass', () => {
             ['Kill Altitude (wu)', 98000],
         ]);
         expect(left).toEqual(['Initial Music ID']);
+    });
+});
+
+describe('particle trail textures', () => {
+    const fields = [
+        { name: 'Max Particles per sec', type: 1 },
+        { name: 'Channels', type: 0x1008 },
+        { name: 'Textures', type: 0x100e },
+        { name: 'Color', type: 0x0f },
+    ];
+    const trail = (data: number[]) => ({
+        rfl: PARTICLE_TRAIL_RFL,
+        cls: { id: 1, name: 'Glow', group: 0, runtimeClass: null, fields, data },
+    });
+
+    it('names the carrier textures in an empty list, appended to the data area', () => {
+        const data = particleTrailTextures(trail([400, 0, 0, 0x3355f7]), [8123, 8128]);
+        expect(data).toEqual([400, 0, (2 << 16) | 4, 0x3355f7, 8123, 8128]);
+    });
+
+    it('keeps a list that already names textures, other engines and empty refs', () => {
+        expect(particleTrailTextures(trail([400, 0, (1 << 16) | 4, 0, 5654]), [8123])).toBeNull();
+        expect(particleTrailTextures({ ...trail([400, 0, 0, 0]), rfl: 71 }, [8123])).toBeNull();
+        expect(particleTrailTextures(trail([400, 0, 0, 0]), [])).toBeNull();
     });
 });

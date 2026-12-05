@@ -215,6 +215,8 @@ import {
     buildClassEntries,
     cloneClassRecord,
     isArrowFlame,
+    PARTICLE_TRAIL_RFL,
+    particleTrailTextures,
     keepsPcDefaults,
     pcDefaultsSkipped,
     setSynthesizedDefaults,
@@ -3293,6 +3295,38 @@ export async function convertOotfLevels(
                 continue;
             }
             res.warnings.push(...setSynthesizedDefaults(clone, [['Flame Particle Texture', (db << 16) | id]]));
+        }
+        // Particle trails: the PC model is the texture carrier, PAL draws the sprites of the "Textures" list
+        // (`particleTrailTextures`). The list names every converted texture of the model.
+        const trails = new Set([...used.values()].map((u) => u.cls).filter((c) => c.rflClass === PARTICLE_TRAIL_RFL));
+        for (const source of trails) {
+            const owner = ownerOf.get(source);
+            const model = source.model;
+            const key = planKey.get(sig(source));
+            const target = key && plan.resolve(key.db, key.id);
+            const clone = target && plan.synthesized.find((s) => s.cls === target.cls);
+            if (!owner || !model || !clone) continue;
+            const db = hostDbForStem(clone.file.replace(/\.ODB$/i, ''));
+            const pcModel = await builder.readPcModel(owner, model.db, model.id);
+            const modelOwner = builder.resolveContainer(owner, model.db);
+            if (modelOwner) await builder.registerOwner(modelOwner);
+            const refs: number[] = [];
+            for (const texture of pcModel?.textures ?? []) {
+                const bank = modelOwner ? builder.resolveContainer(modelOwner, texture.db) : null;
+                const id = bank ? await builder.addTexture(bank, texture.id) : null;
+                if (id !== null && db !== null && !refs.includes(((db << 16) | id) >>> 0))
+                    refs.push(((db << 16) | id) >>> 0);
+            }
+            if (!refs.length) {
+                res.warnings.push(
+                    `${source.name.trim()}: particle textures could not be mapped (the trail draws nothing)`,
+                );
+                continue;
+            }
+            const data = particleTrailTextures(clone, refs);
+            if (!data) continue;
+            clone.record = cloneClassRecord(clone.record, clone.name, data);
+            clone.cls.data = data;
         }
         const isAlwarrenEmitter = (cls: OdbClass | undefined): cls is OdbClass =>
             cls?.rflClass === EMITTER_RFL && ['alwarrenmagicflame', 'waterparticles1'].includes(modelKey(cls.name));
