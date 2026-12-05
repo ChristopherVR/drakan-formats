@@ -281,12 +281,8 @@ function bossHeads(env: PuzzleEnv, rep: PuzzleReport): void {
     for (const h of heads) {
         const dst = list.objects.find((x) => x.id === h.id);
         if (!dst) continue;
+        // The authored transform keeps the neck base on the rift portal. The skinned head shares the PC model scale.
         dst.flags &= ~FLAG_VISIBLE;
-        // The ground creature's activation, targeting and collision start at its origin.
-        // Delon's defeat scene drops Arokh into the chamber below the altar slab.
-        dst.pos[1] = 83000;
-        dst.flags |= FLAG_SCALED;
-        dst.scale = [0.27, 0.27, 0.27];
         // Test aid (`OOTF_TEST_HEADHP=<hp>`): heads with few hit points, so the harness can kill them with real blows and watch the
         // engine's own death message reach the counter.
         const testHp = Number(
