@@ -25,6 +25,13 @@ import type { Synthesized } from './ootfclass.ts';
 /** PC sound field name -> the PS2 field it plays as, where the two schemas name the same sound differently (lower case). */
 export const PC_SOUND_FIELD_ALIASES: ReadonlyMap<string, string> = new Map([]);
 
+const RIFT_HEAD_SOUND_ALIASES: ReadonlyMap<string, string> = new Map([
+    ['bite sound', 'attack sounds'],
+    ['light damage reaction sound', 'damage reaction sounds'],
+    ['death sound', 'death sounds'],
+    ['ambient sound', 'ambient sounds'],
+]);
+
 /**
  * PC class-ref field naming a sound effect class (engine class 6, its `Sounds` list) -> the PS2 sound field that plays the
  * same sound. A PC Torch Flame names its crackle through "Sound Effect Object"; the PS2 flame (Wall Torch) has a
@@ -77,6 +84,12 @@ export interface TemplateVoiceClear {
 }
 
 export const DEFAULT_TEMPLATE_VOICE_CLEARS: readonly TemplateVoiceClear[] = [
+    {
+        ootf: 'Dr. Evil',
+        template: 'Primitive Giant',
+        fields: [...CREATURE_VOICE_FIELDS, 'Breath Sound', 'Foot Sound List'],
+        why: 'The Rift World heads use their own voices and have no footsteps.',
+    },
     { ootf: 'Succubus', template: 'Gryphon', why: "A gryphon's death scream and landing thud on a succubus." },
     {
         ootf: 'Queen',
@@ -186,7 +199,9 @@ export function matchClassSounds(
     const unmatched: string[] = [];
     for (const { name, refs } of pcClassSoundRefs(pc, true)) {
         if (TEMPLATE_KEPT_SOUND_FIELDS.has(norm(name))) continue;
-        const j = byName.get(norm(name)) ?? byName.get(PC_SOUND_FIELD_ALIASES.get(norm(name)) ?? '');
+        const fieldName = norm(name);
+        const headAlias = pc.rflClass === 92 ? RIFT_HEAD_SOUND_ALIASES.get(fieldName) : undefined;
+        const j = byName.get(fieldName) ?? byName.get(headAlias ?? PC_SOUND_FIELD_ALIASES.get(fieldName) ?? '');
         if (j === undefined) {
             if (refs.length) unmatched.push(name);
         } else if (refs.length || ((clear || clearFields.has(norm(tf[j]!.name))) && tpl.data?.[j]))

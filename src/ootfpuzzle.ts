@@ -282,6 +282,11 @@ function bossHeads(env: PuzzleEnv, rep: PuzzleReport): void {
         const dst = list.objects.find((x) => x.id === h.id);
         if (!dst) continue;
         dst.flags &= ~FLAG_VISIBLE;
+        // The ground creature's activation, targeting and collision start at its origin.
+        // Keep that origin on the altar layer and fit the long neck into the fighting space.
+        dst.pos[1] = 100500;
+        dst.flags |= FLAG_SCALED;
+        dst.scale = [0.27, 0.27, 0.27];
         // Test aid (`OOTF_TEST_HEADHP=<hp>`): heads with few hit points, so the harness can kill them with real blows and watch the
         // engine's own death message reach the counter.
         const testHp = Number(

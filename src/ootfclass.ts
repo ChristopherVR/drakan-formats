@@ -338,13 +338,18 @@ export const CLONE_ADJUST: ReadonlyMap<
                 ['Constrain To Ground?', 0],
                 ['Use Summoning?', 1],
                 ['Invisible Before Summoning?', 1],
+                ['Controlled by AI Limiter?', 0],
                 ['Do object throwing?', 0],
                 ['Collider Model', 0],
+                ['Collideable When Dead?', 0],
                 ['Max Speed (lu/s)', 0],
                 ['Walk Speed (lps)', 0],
                 ['Strafe Speed (lu/s)', 0],
                 ['Damage to do when collapsing on death', 0],
                 ['Damage To Inflict', 30],
+                ['Attack Radius (lu)', floatBits(2.5)],
+                ['Running Attack Radius (lu)', floatBits(2.5)],
+                ['Taunt %(0-100)', 0],
                 ['Detect Radius (lu)', floatBits(400)],
                 ['Hearing Distance (lu)', floatBits(400)],
                 ['Field of Vision', floatBits(360)],
@@ -740,6 +745,7 @@ const FOREIGN_ANIM_ALIASES: ReadonlyMap<string, readonly string[]> = new Map([['
 const RIFT_HEAD_ANIM_ALIASES: ReadonlyMap<string, string> = new Map([
     ['summoning animation', 'Emerging Animation'],
     ['attack animations (no weapon)', 'BiteAttackAnim'],
+    ['breath-attack anims', 'Breath Attack Animation'],
     ['hit rxn med damage anim', 'Hit Reaction (light) Animation'],
     ['hit rxn high damage anim', 'Hit Reaction (light) Animation'],
     ['death', 'Death Animation'],
@@ -1022,7 +1028,7 @@ export function mergeDefaults(
             if (fallback === undefined) continue;
             const v = out[j] ?? 0;
             if (fieldIsIndirect(tf[j]!.type)) {
-                const n = v >>> 16;
+                const n = Math.max(v >>> 16, headClip === undefined ? 0 : 1);
                 if (n === 0) continue;
                 out[j] = ((n << 16) | out.length) >>> 0;
                 for (let k = 0; k < n; k++) out.push(fallback);
