@@ -5781,7 +5781,9 @@ export async function convertOotfLevels(
         if (motion) {
             const table = new TextDecoder().decode(res.files[crystalsPath]);
             const newline = table.indexOf('\n');
-            res.files[crystalsPath] = strToU8(`${table.slice(0, newline + 1)}animation = ${motion}\n${table.slice(newline + 1)}`);
+            res.files[crystalsPath] = strToU8(
+                `${table.slice(0, newline + 1)}animation = ${motion}\n${table.slice(newline + 1)}`,
+            );
         }
     }
     const playerFiles = await player.files();
@@ -5922,7 +5924,12 @@ function playerClipBuilder(ps2: OotfPs2Context) {
             if (crystalMotionId) return crystalMotionId;
             const sk = await ps2Rig();
             if (!sk || !adb) return undefined;
-            const motion = await crystalUseMotion(adb, sk, await handHold(sk), await fingerGripPose(sk, buildRig(sk, 0).names));
+            const motion = await crystalUseMotion(
+                adb,
+                sk,
+                await handHold(sk),
+                await fingerGripPose(sk, buildRig(sk, 0).names),
+            );
             if (!motion) return undefined;
             crystalMotionId = nextId++;
             entries.push({ id: crystalMotionId, ...motion });
