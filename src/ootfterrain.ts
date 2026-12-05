@@ -677,6 +677,15 @@ export class TerrainTextureBuilder {
         return t;
     }
 
+    /** Assign a native material to a converted tile while retaining its texels and terrain texture id. */
+    setTextureMaterial(container: string, texture: number, material: number): boolean {
+        const id = this.ids.get(`${container.toLowerCase()}#${texture}`);
+        const entry = this.entries.find((e) => e.type === TXD_ENTRY_TYPE && e.id === id);
+        if (!entry) return false;
+        view(entry.data).setUint32(40, material, true);
+        return true;
+    }
+
     /** The target TXD: the base entries followed by every converted texture. Ship it at `TERRAIN_TXD_PATH`. */
     build(): Uint8Array {
         return writePs2Srsc(this.entries);

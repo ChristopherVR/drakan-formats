@@ -136,6 +136,7 @@ import { ClassIdPinner, type ClassIdPins } from './savelayout.ts';
 import { reclassTarget, type SaveEffectSwap, type SaveReclass, type SaveRelink } from './saverevisions.ts';
 import {
     PC_LIQUID_MATERIAL_CLASS,
+    TERRAIN_TEXTURE_SLOT,
     TERRAIN_TXD_PATH,
     limitVisibleEntries,
     ps2CellFlags,
@@ -5469,7 +5470,60 @@ export async function convertOotfLevels(
     }
 
     // ---- files
-    if (terrBuilder) res.files[TERRAIN_TXD_PATH] = terrBuilder.build();
+    if (terrBuilder) {
+        const procTextures = ps2Odbs.find((odb) => odb.file === 'PROCTEES.ODB');
+        const floor = procTextures?.classes.get(TERRAIN_TEXTURE_SLOT);
+        const lavaContainer = 'Volcanic World/Volcano/Volcano World Textures';
+        const lavaTexture = 46;
+        const damageField = 'Damage (hp/s)';
+        const source = await terrBuilder.materialOf(lavaContainer, lavaTexture);
+        if (plan && procTextures && floor?.data && floor.fields && source?.rflClass === PC_LIQUID_MATERIAL_CLASS) {
+            const sourceIndex = classFieldIndex(source, damageField);
+            const damage = classFieldDefault(source, sourceIndex);
+            const floorIndex = classFieldIndex(floor, damageField);
+            const raw = procTextures.raw?.(floor.id);
+            const rfl = floor.rflClass;
+            if (
+                typeof damage === 'number' &&
+                damage > 0 &&
+                floorIndex >= 0 &&
+                raw &&
+                source.data &&
+                rfl !== undefined
+            ) {
+                const name = 'OotF Volcanic Lava';
+                const { file, dbIndex } = procTextures;
+                const taken = new Set([
+                    ...procTextures.classes.keys(),
+                    ...plan.synthesized.filter((cls) => cls.file === file).map((cls) => cls.classId),
+                ]);
+                const pins = new ClassIdPinner(opt.classIdPins);
+                const classId = pins.take(file, name, rfl, taken) ?? Math.max(pins.top(file), ...taken) + 1;
+                if (classId <= 0xffff && terrBuilder.setTextureMaterial(lavaContainer, lavaTexture, classId)) {
+                    const data = [...floor.data];
+                    data[floorIndex] = source.data[sourceIndex]!;
+                    const group = procTextures.group?.(floor.id) ?? floor.group;
+                    plan.synthesized.push({
+                        pcKeys: [],
+                        name,
+                        file,
+                        dbIndex,
+                        classId,
+                        group,
+                        rfl,
+                        template: { dbIndex, classId: floor.id, name: floor.name },
+                        record: cloneClassRecord(raw, name, data),
+                        cls: { ...floor, id: classId, name, group, data },
+                        copied: [],
+                        skipped: [],
+                        coverage: 1,
+                    });
+                    log(`Volcanic lava: ${damage} HP/s on the converted floor (material ${classId})`);
+                }
+            }
+        }
+        res.files[TERRAIN_TXD_PATH] = terrBuilder.build();
+    }
     if (terrBuilder?.report.nativeCells) log(`drakan 2 ground: ${terrBuilder.report.nativeCells} cells`);
     if (terrBuilder?.report.steepCells)
         log(
