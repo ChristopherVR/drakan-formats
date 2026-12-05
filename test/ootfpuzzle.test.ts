@@ -229,3 +229,43 @@ describe('ootfpuzzle vulnerable bosses (issue 5: Delon took no damage)', () => {
         expect(value('Initial Health')).toBe(650);
     });
 });
+
+it('makes the Wartok trap floor break on one hit and preserves other ground objects', () => {
+    const fields = [{ type: T_INT, name: 'Initial Health' }];
+    const ground: OdbClass = {
+        id: 1,
+        name: 'Ground Object',
+        group: 1,
+        runtimeClass: 0x10011,
+        rflClass: 17,
+        fields,
+        data: [100],
+    };
+    const source = { objects: [obj(2646, 1, 1), obj(2653, 1, 1), obj(2654, 1, 1)], warnings: [] };
+    const list = { objects: [obj(2646, 2, 1), obj(2653, 2, 1), obj(2654, 2, 1)], warnings: [] };
+    for (const level of [source, list]) {
+        for (const [i, health] of [0, 100, 0].entries()) {
+            const board = level.objects[i];
+            if (board) setNamedParam(level, board, fields, 'Initial Health', health);
+        }
+    }
+    const pc: PcLevel = {
+        path: 'Islands World/Succubus Lair/Succubus Lair.lvl',
+        header: {
+            name: { text: '', raw: new Uint8Array() },
+            maxWidth: 0,
+            maxHeight: 0,
+            dependencies: [],
+            trailer: new Uint8Array(),
+        },
+        list: source,
+        terrain: [],
+        classes: new Map([[1, new Map([[1, ground]])]]),
+        odbPaths: new Map(),
+        warnings: [],
+    };
+
+    applyPuzzleLogic({ pc, list, title: 'Succubus Lair', classOf: () => ground, warnings: [] });
+
+    expect(list.objects.map((board) => board.data[0])).toEqual([1, 100, 0]);
+});

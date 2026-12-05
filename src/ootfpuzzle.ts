@@ -85,6 +85,7 @@ export interface PuzzleReport {
 }
 
 const norm = (s: string): string => s.trim().toLowerCase();
+const SUCCUBUS_LAIR = 'islands world/succubus lair/succubus lair.lvl';
 
 /** Index of the field called `name` in a field list, or -1. */
 export function fieldIndexByName(fields: readonly Pick<ClassFieldDef, 'name'>[] | undefined, name: string): number {
@@ -339,6 +340,28 @@ function vulnerableBosses(env: PuzzleEnv): void {
         const dst = env.list.objects.find((x) => x.id === o.id);
         if (dst) setNamedParam(env.list, dst, env.classOf(dst)?.fields, 'Invulnerable?', 0);
     }
+}
+
+function breakableSuccubusFloor(env: PuzzleEnv): void {
+    if (env.pc.path.toLowerCase() !== SUCCUBUS_LAIR) return;
+
+    // The Wartok trap's outer floorboards break on the first hit on PC. PS2 Ground Objects
+    // at zero health ignore hits altogether. One hit point preserves the single-hit break.
+    for (const source of env.pc.list.objects) {
+        if (source.id < 2646 || source.id > 2653 || rflOf(env.pc, source) !== 17) continue;
+        if (pcFieldNumber(env.pc, source, 'Initial Health') !== 0) continue;
+        const board = env.list.objects.find((o) => o.id === source.id);
+        const health = board?.params.find((p) => norm(p.name) === 'initial health');
+        if (board && health) setPlainParam(board, health, 1);
+    }
+}
+
+function dropMournBringer(env: PuzzleEnv): void {
+    if (env.pc.path.toLowerCase() !== SUCCUBUS_LAIR) return;
+    // The throne-room knight carries the player-usable Mourn Bringer. Its template drops weapons invisibly.
+    const knight = env.list.objects.find((o) => o.id === 3246);
+    const cls = knight && env.classOf(knight);
+    if (knight && cls?.rflClass === 68) setNamedParam(env.list, knight, cls.fields, 'Drop Weapons When Dead?', 1);
 }
 
 /** Map markers / quest entries (PC engine 104): journal entry and map label are the object's name. */
@@ -678,6 +701,8 @@ export function applyPuzzleLogic(env: PuzzleEnv): PuzzleReport {
     bossHeads(env, rep);
     testEbonHealth(env);
     vulnerableBosses(env);
+    breakableSuccubusFloor(env);
+    dropMournBringer(env);
     markers(env, rep);
     quietCloudRings(env, rep);
     const counters = new Set<number>();
