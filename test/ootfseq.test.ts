@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SrscReader } from '../src/srsc.ts';
 import { parseSequence } from '../src/story/ssd.ts';
-import { parseActions } from '../src/story/ssdactions.ts';
+import { actionField, parseActions } from '../src/story/ssdactions.ts';
 import { floatBits } from '../src/fields.ts';
 import type { OdbClass } from '../src/odb.ts';
 import {
@@ -70,13 +70,43 @@ function pcSeq(): Uint8Array {
     return w(str('Test'), u32(126), u32(0), u32(70), u32(3), cam, prop, gone);
 }
 
-const stub = (data: Uint8Array): SrscReader =>
+const stub = (data: Uint8Array, id = 410): SrscReader =>
     ({
-        entries: [{ index: 0, type: 0x311, id: 410, sub: 1, offset: 0, size: data.length }],
+        entries: [{ index: 0, type: 0x311, id, sub: 1, offset: 0, size: data.length }],
         read: async () => ({ data, compressed: false }),
     }) as unknown as SrscReader;
 
 describe('ootfseq', () => {
+    it('detaches the confrontation Runeblade at the converted hand channel before its hide key', async () => {
+        const bytes = w(
+            str('10.1a'),
+            u32(126),
+            u32(0),
+            u32(12),
+            u32(2),
+            actor('Rynn', 2, 239, [act(4, 0, [...u32(11), ...u32(4)])]),
+            actor('Runeblade', 11, 512, [act(6, 0, u32(1)), act(6, 36, u32(0))]),
+        );
+        const result = await convertPcSequences(stub(bytes, 177), {
+            maps: {
+                objectIdMap: new Map([
+                    [239, 239],
+                    [512, 512],
+                ]),
+                channelMapForActor: (_actor, id) => (id === 239 ? new Map([[4, 21]]) : undefined),
+            },
+            usedIds: new Set(),
+            playerObjectId: 239,
+        });
+        const entry = result.entries.find((e) => e.type === 0x311)!;
+        const sequence = parseSequence(entry.id, entry.sub, entry.data)!;
+        const rynn = sequence.actors.find((a) => a.ref === 239)!;
+        const [attach, detach] = parseActions(rynn)!.filter((a) => a.type === 4);
+        expect([actionField(attach!, 'a'), actionField(attach!, 'b')]).toEqual([11, 21]);
+        expect([actionField(detach!, 'a'), actionField(detach!, 'b')]).toEqual([0, 21]);
+        expect(detach!.time).toBeCloseTo(35.8);
+    });
+
     it('collects cinematic-only sound references from selected records', async () => {
         expect(await sequenceSoundRefs(stub(pcSeq()), new Set([410]))).toEqual([0x00040385, 0x99999]);
         expect(await sequenceSoundRefs(stub(pcSeq()), new Set([999]))).toEqual([]);

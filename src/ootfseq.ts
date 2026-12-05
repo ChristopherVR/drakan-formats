@@ -495,6 +495,7 @@ export function convertSequence(seq: PcSequence, opts: SequenceConvertOptions, r
         report.actionsOut += j.actionCount;
     }
     if (held) report.actionsOut += detachHeldPlayer(actors, held.slot);
+    if (seq.id === 177 && seq.name === '10.1a') report.actionsOut += detachSceneRuneblade(actors);
     if (opts.releaseHeldAtEnd) report.actionsOut += releaseHeldActors(actors);
     if (opts.endMessages?.length) {
         const added = addEndMessages(actors, opts.endMessages);
@@ -513,6 +514,24 @@ export function convertSequence(seq: PcSequence, opts: SequenceConvertOptions, r
         actors,
     };
     return writeSequence(s);
+}
+
+function detachSceneRuneblade(actors: SsdActor[]): number {
+    const blade = actors.find((actor) => actor.ref === 512 && /^runeblade$/i.test(actor.name));
+    const rynn = actors.find((actor) => actor.mode === 1 && RYNN_RE.test(actor.name));
+    if (!blade || !rynn) return 0;
+    const attach = (parseActions(rynn) ?? []).find(
+        (action) => action.type === 4 && actionField(action, 'a') === blade.slot,
+    );
+    const hide = (parseActions(blade) ?? []).find((action) => action.type === 6 && actionField(action, 'value') === 0);
+    if (!attach || !hide || hide.time <= attach.time) return 0;
+    // The attachment updates the prop's transform every frame. Release it before its hide and storage keys.
+    const detachAt = Math.max(attach.time, hide.time - 0.2);
+    const detach = newActionBytes(4, detachAt, { a: 0, b: actionField(attach, 'b') });
+    const updated = insertAction(rynn, detach);
+    rynn.actions = updated.actions;
+    rynn.actionCount = updated.actionCount;
+    return 1;
 }
 
 /**

@@ -4,8 +4,7 @@
 //   Pressure Plate (PC engine 29)    a Trigger Detector box on the plate (the plate itself stays a static prop: the only PS2 plate
 //                                    classes live in LEVEL4ON / LEVEL8OS, which no template lists). Pressing = standing in the box.
 //   Class Messenger (137)            the Message Relay is linked to every object of the receiver class.
-//   Dr. Evil (92)                    four Giants on the altar floor, scaled, waiting for the level's trigger; the death counter
-//                                    they are linked to counts the PS2 death message.
+//   Dr. Evil (92)                    the four boss heads start hidden until their wake timer. Their counter counts the PS2 death message.
 //   Map Object / Map Trigger (104)   a PS2 map marker with the PC object's name as journal entry and map label.
 //   Key Lock (34) of a Quest Item    a Trigger Detector column under the lock, fired by Rynn carrying the item (the Bell Hammer).
 //   Play Sequence detector (61)      a Stomp Player of the template level's database runs the scene (relayDetectorSequences).
@@ -21,7 +20,7 @@ import {
     type Vec3,
 } from './lvl.ts';
 import type { PcLevel } from './pc.ts';
-import { layerHeightAt, terrainGroundBelow } from './terrain.ts';
+import { layerHeightAt } from './terrain.ts';
 import type { OdbClass } from './odb.ts';
 import { encodeScalar, fieldIsIndirect, type ClassFieldDef } from './fields.ts';
 import { setExitDestinationId, setPlainParam } from './ootfcampaign.ts';
@@ -273,10 +272,7 @@ function messengers(env: PuzzleEnv, rep: PuzzleReport): void {
     }
 }
 
-/**
- * Dr. Evil (the four boss heads of Rift World): the PS2 Giant stand-ins stand on the floor under the head's position (the PC heads
- * rise out of the rift pit below), bigger than a normal giant. The counter they are linked to counts the PS2 death message (8).
- */
+/** The wake timer makes the four authored heads visible and their counter receives native death messages. */
 function bossHeads(env: PuzzleEnv, rep: PuzzleReport): void {
     const { pc, list } = env;
     const heads = pc.list.objects.filter((o) => rflOf(pc, o) === 92);
@@ -285,10 +281,7 @@ function bossHeads(env: PuzzleEnv, rep: PuzzleReport): void {
     for (const h of heads) {
         const dst = list.objects.find((x) => x.id === h.id);
         if (!dst) continue;
-        const g = terrainGroundBelow(pc.terrain, dst.pos[0], dst.pos[2], 100000, 6000);
-        if (Number.isFinite(g)) dst.pos = [dst.pos[0], g + 300, dst.pos[2]];
-        dst.flags |= FLAG_SCALED;
-        dst.scale = [1.6, 1.6, 1.6];
+        dst.flags &= ~FLAG_VISIBLE;
         // Test aid (`OOTF_TEST_HEADHP=<hp>`): heads with few hit points, so the harness can kill them with real blows and watch the
         // engine's own death message reach the counter.
         const testHp = Number(
@@ -297,7 +290,6 @@ function bossHeads(env: PuzzleEnv, rep: PuzzleReport): void {
             ] ?? 0,
         );
         if (testHp > 0) setNamedParam(list, dst, env.classOf(dst)?.fields, 'Initial Health', testHp);
-        // Face the middle of the altar (the heads stand around it).
         rep.bossHeads++;
         for (const l of dst.links) counters.add(l);
     }

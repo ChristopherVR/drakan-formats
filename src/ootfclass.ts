@@ -193,8 +193,7 @@ export const PS2_SUBSTITUTES: ReadonlyMap<number, number> = new Map([
     [120, 10],
     // PC Water Droplet (144) is the PS2 Water Drip (146: Type / Period / Deviation + Max Particles Per Period); PS2 reuses 144 for shields.
     [144, 146],
-    // Dr. Evil (the four heads of the Rift World boss): the Giant is the largest humanoid creature; the clone keeps the PS2 model
-    // and gets the PC class's stats by field name (Initial Health 250 ...). `BOSS_STANDINS` scales and places the objects.
+    // The Giant supplies the native creature controller and save layout. The four heads use their own rig.
     [92, 59],
     // Quest Item (the Bell Hammer): on the PS2 only a Key (33) is matched against a lock's code (the Use handler and a
     // detector's "Trigger Only If Carrying Item..." look for that class); the PS2 117 class (an egg) has no lock behaviour.
@@ -268,7 +267,7 @@ export const isArrowFlame = (cls: OdbClass): boolean => cls.rflClass === 67 && A
  * be written (see `PRESSURE_PLATE_FIELDS`) a static plate that cannot be pressed, and the Bell Hammer (117) a Key that
  * shows the hammer. A Magic Crystal (91) keeps its element's model while using the mana power-up class.
  */
-export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 130, 88, 91, 100, 101, 29, 117]);
+export const MODEL_STANDINS: ReadonlySet<number> = new Set([42, 130, 88, 91, 92, 100, 101, 29, 117]);
 
 /** Engine id of the Fader on both platforms. */
 export const FADER_RFL = 136;
@@ -327,14 +326,22 @@ export const CLONE_ADJUST: ReadonlyMap<
     number,
     { reset?: boolean; rename?: readonly (readonly [string, string])[]; set?: readonly (readonly [string, number])[] }
 > = new Map([
-    // Dr. Evil heads: dormant until the level's trigger wakes them (the PC "Emerge only when triggered?"), the PS2 name of it.
-    // The four heads stand up to ~23000 units apart around the altar and the one that faces away never noticed the player (journal
-    // 2026-11-02/ootf-drevil-fourth-head.md): they see and hear all around and far, so every head comes for the player once woken.
+    // The anchored necks stay at the authored positions and can face the player once the cinematic wakes them.
     [
         92,
         {
             set: [
                 ['Wait For Trigger', 1],
+                ['Constrain To Ground?', 0],
+                ['Use Summoning?', 1],
+                ['Invisible Before Summoning?', 1],
+                ['Do object throwing?', 0],
+                ['Collider Model', 0],
+                ['Max Speed (lu/s)', 0],
+                ['Walk Speed (lps)', 0],
+                ['Strafe Speed (lu/s)', 0],
+                ['Damage to do when collapsing on death', 0],
+                ['Damage To Inflict', 30],
                 ['Detect Radius (lu)', floatBits(400)],
                 ['Hearing Distance (lu)', floatBits(400)],
                 ['Field of Vision', floatBits(360)],
@@ -727,6 +734,15 @@ function animFallback(
  */
 const FOREIGN_ANIM_ALIASES: ReadonlyMap<string, readonly string[]> = new Map([['idle on ground', ['Idle']]]);
 
+const RIFT_HEAD_ANIM_ALIASES: ReadonlyMap<string, string> = new Map([
+    ['summoning animation', 'Emerging Animation'],
+    ['attack animations (no weapon)', 'BiteAttackAnim'],
+    ['hit rxn med damage anim', 'Hit Reaction (light) Animation'],
+    ['hit rxn high damage anim', 'Hit Reaction (light) Animation'],
+    ['death', 'Death Animation'],
+    ['forward death', 'Death Animation'],
+]);
+
 /** Template clip fields that start a creature's death (the PS2 engine picks one by how the creature dies). */
 const DEATH_CLIP_FIELDS = ['death', 'forward death', 'sleep death', 'idle death'] as const;
 
@@ -988,14 +1004,18 @@ export function mergeDefaults(
         // A clip is played on the model's skeleton by joint index: a clip with another track count than the converted rig has
         // (every clip the template names, 5100..5313 in Volcanic's Ebon Knight) does not fit it. Every such field gets a
         // converted clip of the PC class instead (its base idle, else any converted clip), which has the rig's track count.
-        const idleFallback = animFallback(pf, pc.data ?? [], animMap);
+        const headIdle = pc.rflClass === 92 ? pcClip(pf, pc.data ?? [], animMap, 'Idle Animation') : undefined;
+        const idleFallback = headIdle ?? animFallback(pf, pc.data ?? [], animMap);
         const dying = deathFallback(pf, pc.data ?? [], animMap);
         for (const j of foreignAnim) {
             const isDeath = (DEATH_CLIP_FIELDS as readonly string[]).includes(tf[j]!.name.trim().toLowerCase());
-            const alias = FOREIGN_ANIM_ALIASES.get(tf[j]!.name.trim().toLowerCase())
+            const fieldName = tf[j]!.name.trim().toLowerCase();
+            const headAlias = pc.rflClass === 92 ? RIFT_HEAD_ANIM_ALIASES.get(fieldName) : undefined;
+            const alias = FOREIGN_ANIM_ALIASES.get(fieldName)
                 ?.map((n) => pcClip(pf, pc.data ?? [], animMap, n))
                 .find((n) => n !== undefined);
-            const fallback = alias ?? (isDeath ? dying : undefined) ?? idleFallback;
+            const headClip = headAlias ? pcClip(pf, pc.data ?? [], animMap, headAlias) : undefined;
+            const fallback = headClip ?? alias ?? (isDeath ? dying : undefined) ?? idleFallback;
             if (fallback === undefined) continue;
             const v = out[j] ?? 0;
             if (fieldIsIndirect(tf[j]!.type)) {
@@ -1003,7 +1023,7 @@ export function mergeDefaults(
                 if (n === 0) continue;
                 out[j] = ((n << 16) | out.length) >>> 0;
                 for (let k = 0; k < n; k++) out.push(fallback);
-            } else if ((v & 0xffff) !== 0) out[j] = fallback;
+            } else if (headClip !== undefined || (v & 0xffff) !== 0) out[j] = fallback;
         }
     }
     // Original melee/Bow/Armor classes have no TAG skill gate. Native 341858 rejects weapons whose scalar Skill Level

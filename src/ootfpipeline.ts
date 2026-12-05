@@ -6388,7 +6388,10 @@ function authoredFilter(opt: {
 }): ((name: string) => AuthoredModel | null) | undefined {
     if (opt.modelUpgrade === false || !opt.authoredModels?.length) return undefined;
     const byName = authoredIndex(opt.authoredModels);
-    return (name) => byName.get(name.trim().toLowerCase()) ?? null;
+    return (name) => {
+        const key = name.trim().toLowerCase();
+        return key === 'drevil(h)' ? null : (byName.get(key) ?? null);
+    };
 }
 
 function modelUpgradeFilter(opt: {
