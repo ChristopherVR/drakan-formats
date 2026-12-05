@@ -168,6 +168,7 @@ import { buildOotfMusicPack, type OotfMusicPack } from './ootfdmusic.ts';
 import {
     addAutoPlayStomp,
     applyPuzzleLogic,
+    consumeItemsOnPickup,
     pcFieldNumber,
     relayDetectorSequences,
     setNamedParam,
@@ -4223,6 +4224,14 @@ export async function convertOotfLevels(
             });
         }
         const lvl = parts;
+        const puzzleClassRef = (pcDb: number, pcClassId: number, holder: { dbIndex: number }): number | null => {
+            const t = resolverFor(pc)?.(pcDb, pcClassId);
+            if (!t) return null;
+            // An object's class-ref parameter is read in the frame of its own class's database (the disc's
+            // carry-gated detectors name Resources with the index their database's .DB gives it).
+            const db = dbIndexIn(stemOfTarget({ dbIndex: holder.dbIndex } as ClassTarget), stemOfTarget(t));
+            return db === null ? null : ((db << 16) | t.classId) >>> 0;
+        };
         const xdbOf = (o: LvlObject): string | null => {
             const d = tplHeader.dependencies.find((x) => x.dbIndex === o.dbIndex);
             const xdb = d ? `${odbStemForDependency(d.path.text)}.XDB` : null;
@@ -4382,14 +4391,7 @@ export async function convertOotfLevels(
                         const s = plan?.synthesized.find((x) => x.dbIndex === o.dbIndex && x.classId === o.classId);
                         if (s) res.warnings.push(...setSynthesizedDefaults(s, values));
                     },
-                    classRef: (pcDb, pcClassId, holder) => {
-                        const t = resolverFor(pc)?.(pcDb, pcClassId);
-                        if (!t) return null;
-                        // An object's class-ref parameter is read in the frame of its own class's database (the disc's
-                        // carry-gated detectors name Resources with the index their database's .DB gives it).
-                        const db = dbIndexIn(stemOfTarget({ dbIndex: holder.dbIndex } as ClassTarget), stemOfTarget(t));
-                        return db === null ? null : ((db << 16) | t.classId) >>> 0;
-                    },
+                    classRef: puzzleClassRef,
                     warnings: res.warnings,
                     ...(levelMaps.get(pc.path)
                         ? { mapPixel: (x: number, z: number) => mapPixelOf(levelMaps.get(pc.path)!.spec, x, z) }
@@ -5031,6 +5033,23 @@ export async function convertOotfLevels(
                         res.warnings.push(`${pc.path}: pickup generator ${o.id} has no field "${name}"`);
             }
         });
+        // Story change: a pickup that takes a quest item from Rynn (the Runeblade takes the Rift Crystal). Its detector is
+        // appended after every other added object so that saves of earlier packs keep their object ids.
+        if (dbgEnv0['OOTF_NO_PUZZLE'] !== '1' && detectorClass)
+            await stage(`pickup consumption ${pc.path}`, async () => {
+                const added = consumeItemsOnPickup({
+                    pc,
+                    list: lvl.objects,
+                    title,
+                    classOf: (o) =>
+                        classes.get(o.dbIndex)?.get(o.classId) ??
+                        plan?.synthesized.find((x) => x.dbIndex === o.dbIndex && x.classId === o.classId)?.cls,
+                    detector: { dbIndex: detectorClass.t.dbIndex, classId: detectorClass.t.classId },
+                    classRef: puzzleClassRef,
+                    warnings: res.warnings,
+                });
+                for (const d of added) log(`${title}: pickup consumption detector ${d.id}`);
+            });
         // Last change of object flags: dynamic lights of a class with the "Light Source" cube are not drawn (ootfmarkers.ts).
         await stage(`markers ${pc.path}`, async () => {
             const hidden = hideLightMarkers(

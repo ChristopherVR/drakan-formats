@@ -4,6 +4,7 @@ import { FIELD_BOOL, paramValue, type LvlObject, type OdbClass } from '../src/in
 import {
     DETECTOR_TASK_TRIGGER_ONLY,
     applyPuzzleLogic,
+    consumeItemsOnPickup,
     relayDetectorSequences,
     setNamedParam,
 } from '../src/ootfpuzzle.ts';
@@ -282,5 +283,111 @@ describe('ootf quest item locks (issue 5: Islands bell)', () => {
         expect(rep.questLocks).toBe(0);
         expect(list.objects).toHaveLength(3);
         expect(list.objects[0]!.links).toEqual([2353]);
+    });
+});
+
+describe('ootf pickups that consume a quest item (Runeblade takes the Rift Crystal)', () => {
+    const T_CLASS = 0x4003;
+    const detFields = [
+        'Task',
+        'Detect Which?',
+        'Detect Method',
+        'Trigger Only If Carrying Item...',
+        'Remove Item If Triggered?',
+        'Initial State',
+        'Can be Triggered by Message ?',
+        'Trigger Message',
+        'Detect Only Once?',
+    ].map((name) => ({
+        type: name.startsWith('Trigger Only') ? T_CLASS : name.startsWith('Remove') ? FIELD_BOOL : T_ENUM,
+        name,
+    }));
+    const pcBlade = cls(3171, 'Runeblade', 14, [] as never, []);
+    const pcCrystal = cls(3170, 'Rift Crystal', 33, [] as never, []);
+    const pcProp = cls(245, 'runeblade', 17, [] as never, []);
+    const ps2Det = cls(3050, 'Trigger Detector', 61, detFields as never, [6, 2, 0, 0, 0, 0, 0, 5, 0]);
+    const level = (path: string) => {
+        const blade = { ...obj(2239, 4, 3171, [2329, 2331]), pos: [116736, 56901, 227328], flags: 1 } as LvlObject;
+        const prop = obj(600, 2, 245);
+        const timer = obj(2331, 2, 2822);
+        const pc = {
+            path,
+            list: { objects: [blade, prop, timer], warnings: [] },
+            classes: new Map([
+                [
+                    2,
+                    new Map([
+                        [245, pcProp],
+                        [2822, cls(2822, 'Timer', 62, [] as never, [])],
+                    ]),
+                ],
+                [
+                    4,
+                    new Map([
+                        [3170, pcCrystal],
+                        [3171, pcBlade],
+                    ]),
+                ],
+            ]),
+            terrain: [],
+        } as unknown as PcLevel;
+        const list = {
+            objects: [obj(2239, 1, 18100, [2329, 2331]), obj(600, 3, 900), obj(2329, 3, 901), obj(2331, 8, 128)],
+            warnings: [],
+        };
+        return { pc, list };
+    };
+
+    it('adds a disabled detector the Volcanic Runeblade enables, which removes the crystal', () => {
+        const { pc, list } = level('Volcanic World/Volcano/volcano.lvl');
+        const asked: unknown[] = [];
+        const warnings: string[] = [];
+        const added = consumeItemsOnPickup({
+            pc,
+            list,
+            title: 'test',
+            classOf: (o) => (o.classId === 3050 ? ps2Det : undefined),
+            detector: { dbIndex: 2, classId: 3050 },
+            classRef: (db, id, holder) => (asked.push([db, id, holder.classId]), (1 << 16) | 17303),
+            warnings,
+        });
+        expect(warnings).toEqual([]);
+        expect(asked).toEqual([[4, 3170, 3050]]);
+        expect(added).toHaveLength(1);
+        const d = added[0]!;
+        // appended after every other object, so the ids of a save of an earlier pack keep their meaning
+        expect(list.objects.at(-1)).toBe(d);
+        // well above the PC ids: the game numbers carried items from the level's highest id up
+        expect(d.id).toBe(2331 + 1000);
+        expect(d.pos).toEqual([116736, 56901, 227328]);
+        expect(d.scale).toEqual([2, 2, 2]);
+        expect(d.links).toEqual([]);
+        expect(value(d, 'Task')).toBe(DETECTOR_TASK_TRIGGER_ONLY);
+        expect(value(d, 'Detect Which?')).toBe(0);
+        expect(value(d, 'Initial State')).toBe(1);
+        expect(value(d, 'Can be Triggered by Message ?')).toBe(1);
+        expect(value(d, 'Detect Only Once?')).toBe(1);
+        expect(value(d, 'Trigger Only If Carrying Item...')).toBe((1 << 16) | 17303);
+        expect(value(d, 'Remove Item If Triggered?')).toBe(1);
+        // the pickup's Timer enables the detector (a save keeps a taken pickup's links); the static prop gets nothing
+        expect(list.objects[0]!.links).toEqual([2329, 2331]);
+        expect(list.objects.find((o) => o.id === 2331)!.links).toEqual([d.id]);
+        expect(list.objects[1]!.links).toEqual([]);
+    });
+
+    it('leaves other levels alone', () => {
+        const { pc, list } = level('Rift World/Rift World/rift world.lvl');
+        const before = list.objects.length;
+        const added = consumeItemsOnPickup({
+            pc,
+            list,
+            title: 'test',
+            classOf: () => ps2Det,
+            detector: { dbIndex: 2, classId: 3050 },
+            classRef: () => 1,
+            warnings: [],
+        });
+        expect(added).toEqual([]);
+        expect(list.objects).toHaveLength(before);
     });
 });

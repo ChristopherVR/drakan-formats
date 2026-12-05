@@ -133,10 +133,22 @@ export function pcFieldNumber(pc: PcLevel, o: LvlObject, name: string): number |
 const rflOf = (pc: PcLevel, o: LvlObject): number => pc.classes.get(o.dbIndex)?.get(o.classId)?.rflClass ?? -1;
 const nameOf = (pc: PcLevel, o: LvlObject): string => (pc.classes.get(o.dbIndex)?.get(o.classId)?.name ?? '').trim();
 
-function newDetector(env: PuzzleEnv, pos: Vec3, size: Vec3, params: readonly [string, number][]): LvlObject | null {
+function newDetector(
+    env: PuzzleEnv,
+    pos: Vec3,
+    size: Vec3,
+    params: readonly [string, number][],
+    id?: number,
+): LvlObject | null {
     const d = env.detector;
     if (!d) return null;
-    const { object } = addObject(env.list, { classId: d.classId, dbIndex: d.dbIndex, pos, rot: [0, 0, 0] });
+    const { object } = addObject(env.list, {
+        classId: d.classId,
+        dbIndex: d.dbIndex,
+        pos,
+        rot: [0, 0, 0],
+        ...(id !== undefined ? { id } : {}),
+    });
     object.flags = FLAG_VISIBLE | FLAG_SCALED;
     object.initialEvents = 1;
     object.radius = null;
@@ -534,6 +546,79 @@ function questItemLocks(env: PuzzleEnv, rep: PuzzleReport): void {
             if (o !== d && o.links.includes(dst.id)) o.links = [...new Set([...o.links, d.id])];
         rep.questLocks++;
     }
+}
+
+/**
+ * Quest items a pickup takes from Rynn (a story change, not PC behaviour). The Rift Crystal is "a part of the Runeblade": the
+ * blade carries it as its blue pommel gem, but the PC never removed the crystal from the inventory (no lock uses its code).
+ */
+export const CONSUMED_ON_PICKUP: readonly { level: string; pickup: string; item: string }[] = [
+    { level: 'volcanic world/volcano/volcano.lvl', pickup: 'Runeblade', item: 'Rift Crystal' },
+];
+
+/**
+ * A carry-gated Trigger Detector box around each pickup of `CONSUMED_ON_PICKUP` that removes the item: it starts disabled
+ * and the Timer the pickup starts when Rynn takes it (or else the pickup) enables it ("Can be Triggered by Message ?"). It sends nothing to other objects. Run after every other step that adds objects: the box is
+ * appended to the level, so a save of an earlier pack keeps every object id (the converter lists it as an added object).
+ * Its id is `PICKUP_CONSUMER_ID_GAP` above the PC level's highest object id, so it stays the same when the converter adds
+ * other objects. The game numbers the items Rynn brings into a level, and the objects it spawns, from the level's highest
+ * id up, and a save of an earlier pack already names those uids (Volcanic: her Mourn Bringer is 2972). Returns the
+ * detectors added.
+ */
+export const PICKUP_CONSUMER_ID_GAP = 1000;
+
+export function consumeItemsOnPickup(env: PuzzleEnv): LvlObject[] {
+    const { pc, list } = env;
+    const out: LvlObject[] = [];
+    if (!env.detector || !env.classRef) return out;
+    for (const rule of CONSUMED_ON_PICKUP) {
+        if (pc.path.toLowerCase() !== rule.level) continue;
+        let item: { db: number; id: number } | null = null;
+        for (const [db, table] of pc.classes)
+            for (const [id, c] of table)
+                if (!item && c.rflClass === 33 && norm(c.name) === norm(rule.item)) item = { db, id };
+        if (!item) continue;
+        let next = pc.list.objects.reduce((m, o) => Math.max(m, o.id), 0) + PICKUP_CONSUMER_ID_GAP;
+        for (const p of pc.list.objects) {
+            if (rflOf(pc, p) !== 14 || norm(nameOf(pc, p)) !== norm(rule.pickup)) continue;
+            const dst = list.objects.find((x) => x.id === p.id);
+            if (!dst) continue;
+            const ref = env.classRef(item.db, item.id, env.detector);
+            if (!ref) {
+                env.warnings.push(`${env.title}: ${rule.item} is not reachable from the detector class; not consumed`);
+                continue;
+            }
+            const d = newDetector(
+                env,
+                [...p.pos] as Vec3,
+                [2, 2, 2],
+                [
+                    ['Task', DETECTOR_TASK_TRIGGER_ONLY],
+                    ['Detect Which?', 0],
+                    ['Detect Method', 0],
+                    ['Initial State', 1],
+                    ['Can be Triggered by Message ?', 1],
+                    ['Trigger Message', 1],
+                    ['Detect Only Once?', 1],
+                    ['Trigger Only If Carrying Item...', ref],
+                    ['Remove Item If Triggered?', 1],
+                ],
+                Math.max(next++, list.objects.reduce((m, o) => Math.max(m, o.id), 0) + 1),
+            );
+            if (!d) continue;
+            d.links = [];
+            // A save keeps the links of a taken pickup's record, so an older save would never reach the box from the
+            // pickup itself. Its Timer (Volcanic 2331) is loaded from the level until it runs.
+            const timers = p.links.flatMap((id) => {
+                const t = pc.list.objects.find((x) => x.id === id);
+                const conv = t && rflOf(pc, t) === 62 ? list.objects.find((x) => x.id === id) : undefined;
+                return conv ? [conv] : [];
+            });
+            for (const sender of timers.length ? timers : [dst]) sender.links = [...sender.links, d.id];
+            out.push(d);
+        }
+    }
+    return out;
 }
 
 /** PC Trigger Detector "Task" values (the enum order of both platforms). */
