@@ -1,6 +1,6 @@
 // Synthetic data only; no game bytes.
 import { describe, expect, it } from 'vitest';
-import { skinnedLodPolygons } from '../src/ootfassets.ts';
+import { characterDrawDistance, skinnedLodPolygons } from '../src/ootfassets.ts';
 
 type Cap = { values: [number, number, number, number, number]; weights: never[] };
 const cap = (values: [number, number, number, number, number]): Cap => ({ values, weights: [] });
@@ -37,5 +37,12 @@ describe('skinnedLodPolygons', () => {
 
     it('takes polyCount polygons when no channel has caps (a model that cannot be dismembered)', () => {
         expect(skinnedLodPolygons(polygons, { lods: [lod(0, 5), lod(5, 3)], channels: [] })).toEqual([0, 1, 2, 3, 4]);
+    });
+});
+
+describe('characterDrawDistance', () => {
+    it('keeps the PS2 NPC distance and lets the Rift World heads be seen across their chamber', () => {
+        expect(characterDrawDistance('troll')).toBe(35000);
+        expect(characterDrawDistance(' DrEvil(H) ')).toBe(110000);
     });
 });

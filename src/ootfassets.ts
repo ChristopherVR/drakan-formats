@@ -143,6 +143,15 @@ export interface BuiltAssets {
 }
 
 const lower = (s: string): string => s.toLowerCase();
+
+/**
+ * Draw distance of a converted character model. PS2 NPCs use 35000 units. The Rift World heads rise from the portal in
+ * the middle of the boss chamber, and Arokh sees them from 40000 units away across it. With 35000 they faded out and
+ * disappeared about 30000 units from the portal. Dragons and gryphons on the disc use 110000.
+ */
+export function characterDrawDistance(modelName: string): number {
+    return modelName.trim().toLowerCase() === 'drevil(h)' ? 110000 : 35000;
+}
 /** The Soul Crystal scene's ghost and animated glow textures use graded alpha. */
 const PRESERVE_SKIN_ALPHA = new Set([
     'common/npc/npcs#5274',
@@ -873,7 +882,7 @@ export class OotfAssetBuilder {
             out = {
                 ...dl.model,
                 shading: dl.model.shading | 0x20000,
-                distance: dl.model.distance ?? 35000,
+                distance: dl.model.distance ?? characterDrawDistance(pc.name),
                 reserved: 1,
             };
             records = [

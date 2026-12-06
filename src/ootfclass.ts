@@ -774,6 +774,10 @@ const RIFT_HEAD_ANIM_ALIASES: ReadonlyMap<string, string> = new Map([
     ['hit rxn high damage anim', 'Hit Reaction (light) Animation'],
     ['death', 'Death Animation'],
     ['forward death', 'Death Animation'],
+    // Without these the idle filled both fields, and the pipeline made every death clip play once and hold: the
+    // heads' idle stopped after one pass and they froze.
+    ['sleep death', 'Death Animation'],
+    ['idle death', 'Death Animation'],
 ]);
 
 /** Template clip fields that start a creature's death (the PS2 engine picks one by how the creature dies). */

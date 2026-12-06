@@ -26,6 +26,7 @@ import {
     substituteFor,
     type Ps2OdbIn,
 } from '../src/ootfclass.ts';
+import { deathClipIds } from '../src/ootfpipeline.ts';
 import { zlibSync } from 'fflate';
 
 const T_INT = 1;
@@ -315,6 +316,53 @@ describe('ootfclass', () => {
         // Without a converted death clip the death fields keep the idle stand-in (a clip of the converted rig).
         const noDeath = mergeDefaults(pc, tpl, undefined, new Map([[20, 120]]));
         expect(noDeath.data.slice(noDeath.data[3]! & 0xffff, (noDeath.data[3]! & 0xffff) + 1)).toEqual([120]);
+    });
+
+    it('fills every death field of the Rift World head with its death clip, so its idle keeps looping', () => {
+        const T_ANIM = 9;
+        const T_ANIMS = 0x1009;
+        // PC Dr. Evil (92) names its clips "Idle Animation" and "Death Animation".
+        const pc = cls(
+            1,
+            'Dr. Evil',
+            92,
+            [
+                [T_ANIM, 'Idle Animation'],
+                [T_ANIM, 'Death Animation'],
+            ],
+            [20, 21],
+        );
+        // Template: the Primitive Giant's death fields and idle, naming its own rig's clips.
+        const tpl = cls(
+            2,
+            'Primitive Giant',
+            59,
+            [
+                [T_ANIMS, 'Death'],
+                [T_ANIMS, 'Forward Death'],
+                [T_ANIMS, 'Sleep Death'],
+                [T_ANIMS, 'Idle Death'],
+                [T_ANIM, 'Base Idle'],
+            ],
+            [(1 << 16) | 5, (1 << 16) | 6, (1 << 16) | 7, (1 << 16) | 8, 904, 900, 901, 902, 903],
+        );
+        const m = mergeDefaults(
+            pc,
+            tpl,
+            undefined,
+            new Map([
+                [20, 120],
+                [21, 121],
+            ]),
+        );
+        const list = (i: number): number[] => {
+            const v = m.data[i]!;
+            return m.data.slice(v & 0xffff, (v & 0xffff) + (v >>> 16));
+        };
+        for (const field of [0, 1, 2, 3]) expect(list(field)).toEqual([121]);
+        expect(m.data[4]).toBe(120);
+        // The pipeline makes the death fields' clips play once and hold; the idle is not among them.
+        expect(deathClipIds({ fields: tpl.fields, data: m.data })).not.toContain(120);
     });
 
     it('gives a converted flier its own idle on the ground and its hover, not its first attack clip', () => {
