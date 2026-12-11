@@ -22,16 +22,11 @@ export const SKILL_TABLE_ID = 893;
 export const SKILL_ROW_SIZE = 0x4c;
 const SKILL_NAME_OFFSET = 12;
 export const RYNN_CLASS = 0x17081069;
-/**
- * Bit 27 of the record's class word. Clear in the sample saves (`0x17081069`), set in a save the game wrote after play
- * (`0x1f081069`, docs/journal/2026-11-01/save-add-item.md). Its meaning is not known; the other bits of the word are
- * the same, so Rynn is matched with this one bit ignored (`isRynnClass`).
- */
+/** Player class words observed in manual, transition and quick saves on both releases. */
 export const RYNN_CLASS_STATE_BIT = 0x08000000;
-/** True for both class words a save can carry for Rynn's record (`0x17081069`, `0x1f081069`). */
 export const isRynnClass = (word: number | undefined): boolean =>
-    word !== undefined && (word & ~RYNN_CLASS_STATE_BIT) >>> 0 === RYNN_CLASS;
-/** Class word match for a record locator: Rynn's class ignores `RYNN_CLASS_STATE_BIT`, every other class is exact. */
+    word === RYNN_CLASS || word === 0x1f081069 || word === 0x1b081069 || word === 0x1a081069;
+/** Class word match for a record locator: Rynn's class accepts the observed player states, every other class is exact. */
 export const classMatches = (word: number, classId: number): boolean =>
     classId === RYNN_CLASS ? isRynnClass(word) : word >>> 0 === classId >>> 0;
 export const GOLD_CLASS = 0x19001255;
@@ -994,6 +989,8 @@ export function screenshotOf(save: SaveFile): Screenshot | null {
 export const KNOWN_CLASSES: Record<number, string> = {
     [RYNN_CLASS]: 'Rynn (player)',
     [RYNN_CLASS | RYNN_CLASS_STATE_BIT]: 'Rynn (player)',
+    [0x1b081069]: 'Rynn (player)',
+    [0x1a081069]: 'Rynn (player)',
     [GOLD_CLASS]: 'Gold counter',
 };
 
@@ -1220,6 +1217,10 @@ export function nextBackupName(existing: Iterable<string>, name: string): string
     let candidate = `${name}.bak`;
     for (let n = 1; have.has(candidate); n++) candidate = `${name}.bak.${n}`;
     return candidate;
+}
+
+export function slotLabel(folder: string): string {
+    return folder.replace(/^BESCES-50006Slot/i, 'PAL Slot ').replace(/^BASCUS-97128Slot/i, 'USA Slot ');
 }
 
 /** `BESCES-50006Slot12` gives 12; other names give null. */

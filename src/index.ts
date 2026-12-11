@@ -4,6 +4,7 @@ export * from './srsc.ts';
 export * from './txd.ts';
 export * from './levellist.ts';
 export * from './save.ts';
+export * from './save-region.ts';
 export * from './save-state.ts';
 export * from './fields.ts';
 export * from './lvl.ts';
