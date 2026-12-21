@@ -1,7 +1,11 @@
+import { zlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
+import { inflate } from '../src/inflate.ts';
 import {
     FIELDS,
     ITEM_PTR_GAP,
+    MAX_SAVE_ENTRY_BYTES,
+    MAX_SAVE_INFLATED_BYTES,
     STATS_KEY,
     STAT_OFFSETS,
     SaveFieldError,
@@ -30,6 +34,34 @@ import {
 import { buildSave, saveEntries, skillTable } from './savefixture.ts';
 
 describe('Save container', () => {
+    it('refuses a crafted save that unpacks to too much data, in the full read and in the listing', () => {
+        const bomb = (type: number, id: number): { type: number; id: number; data: Uint8Array } => ({
+            type,
+            id,
+            data: new Uint8Array(MAX_SAVE_ENTRY_BYTES + 1),
+        });
+        const one = buildSave([...saveEntries(), bomb(0x102, 900)]);
+        expect(one.length).toBeLessThan(200_000);
+        expect(() => parseSave(one)).toThrow(SaveFormatError);
+        expect(() => summarizeSave(buildSave([bomb(0x23, 0)]))).toThrow(SaveFormatError);
+        // Each entry within its limit, all of them together over the limit of a file.
+        const part = new Uint8Array(MAX_SAVE_ENTRY_BYTES);
+        const count = MAX_SAVE_INFLATED_BYTES / MAX_SAVE_ENTRY_BYTES;
+        const many = Array.from({ length: count + 1 }, (_, i) => ({ type: 0x102, id: 900 + i, data: part }));
+        expect(() => parseSave(buildSave(many))).toThrow(SaveFormatError);
+        expect(parseSave(buildSave(many.slice(1))).entries.length).toBe(count);
+    });
+
+    it('unpacks a large entry in steps to the same bytes, and still refuses a broken stream', () => {
+        const data = new Uint8Array(300_000);
+        for (let i = 0, x = 1; i < data.length; i++) data[i] = (x = (x * 48271) % 2147483647) & 0xff;
+        const packed = zlibSync(data);
+        expect(sameBytes(inflate(packed, 1_000_000)!, data)).toBe(true);
+        packed[packed.length - 1]! ^= 1;
+        expect(inflate(packed, 1_000_000)).toBeNull();
+        expect(inflate(packed.subarray(0, 100_000), 1_000_000)).toBeNull();
+    });
+
     it('round-trips byte for byte, keeping gaps, pad and compressed bytes', () => {
         const blob = buildSave();
         expect(sameBytes(assembleSave(parseSave(blob)).bytes, blob)).toBe(true);

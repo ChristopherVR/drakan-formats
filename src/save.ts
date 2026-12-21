@@ -1,6 +1,6 @@
 import { zlibSync } from 'fflate';
 import { latin1, view } from './bytes.ts';
-import { inflate } from './inflate.ts';
+import { InflateLimitError, inflate } from './inflate.ts';
 
 /**
  * Native `.rsg` save files: an SRSC container whose payloads are all zlib streams.
@@ -62,6 +62,10 @@ export const dec = (w: number): number => {
 };
 /** `kind` values seen in the progress table rows (see `listProgress`). */
 export const PROGRESS_KINDS: readonly number[] = [20, 50, 68, 75, 100];
+
+/** Far above any real save (entries the game wrote stay below 256 KiB): a crafted file must not exhaust memory. */
+export const MAX_SAVE_ENTRY_BYTES = 16 * 1024 * 1024;
+export const MAX_SAVE_INFLATED_BYTES = 64 * 1024 * 1024;
 
 export class SaveFormatError extends Error {}
 
@@ -132,8 +136,18 @@ function readHeaderAndIndex(blob: Uint8Array): { version: number; pad: number; i
     return { version, pad, indexOffset, rows };
 }
 
-function inflateEntry(raw: Uint8Array, label: string): Uint8Array {
-    const data = inflate(raw);
+/** `inflate` within the size limits of a save; null if the payload is not a valid stream. */
+function inflateLimited(raw: Uint8Array, label: string, budget = MAX_SAVE_INFLATED_BYTES): Uint8Array | null {
+    try {
+        return inflate(raw, Math.min(budget, MAX_SAVE_ENTRY_BYTES));
+    } catch (e) {
+        if (e instanceof InflateLimitError) throw new SaveFormatError(`${label}: the save unpacks to too much data`);
+        throw e;
+    }
+}
+
+function inflateEntry(raw: Uint8Array, label: string, budget: number): Uint8Array {
+    const data = inflateLimited(raw, label, budget);
     if (!data) throw new SaveFormatError(`${label}: payload is not a valid zlib stream`);
     return data;
 }
@@ -143,6 +157,7 @@ export function parseSave(blob: Uint8Array): SaveFile {
     const order = rows.map((_, i) => i).sort((a, b) => rows[a]!.offset - rows[b]!.offset || a - b);
     const built = new Map<number, SaveEntry>();
     let cursor = SAVE_HEADER_SIZE;
+    let budget = MAX_SAVE_INFLATED_BYTES;
     order.forEach((i, position) => {
         const r = rows[i]!;
         if (r.size === 0 || r.offset < cursor || r.offset + r.size > indexOffset) {
@@ -151,6 +166,8 @@ export function parseSave(blob: Uint8Array): SaveFile {
             );
         }
         const raw = blob.slice(r.offset, r.offset + r.size);
+        const data = inflateEntry(raw, `entry ${i}`, budget);
+        budget -= data.length;
         built.set(i, {
             index: i,
             type: r.type,
@@ -159,7 +176,7 @@ export function parseSave(blob: Uint8Array): SaveFile {
             position,
             gap: blob.slice(cursor, r.offset),
             raw,
-            data: inflateEntry(raw, `entry ${i}`),
+            data,
         });
         cursor = r.offset + r.size;
     });
@@ -958,7 +975,7 @@ export function summarizeSave(blob: Uint8Array): SaveSummary {
     const payload = (pred: (r: IndexRow) => boolean): Uint8Array | null => {
         const r = rows.find(pred);
         if (!r || r.size === 0 || r.offset + r.size > blob.length) return null;
-        return inflate(blob.subarray(r.offset, r.offset + r.size));
+        return inflateLimited(blob.subarray(r.offset, r.offset + r.size), `type 0x${r.type.toString(16)}`);
     };
     const shot = payload((r) => r.type === TYPE_SCREENSHOT);
     const name = payload((r) => r.type === TYPE_TEXT && r.id === LEVEL_NAME_ID);
