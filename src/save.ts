@@ -119,8 +119,9 @@ function readHeaderAndIndex(blob: Uint8Array): { version: number; pad: number; i
     const indexOffset = dv.getUint32(6, true);
     const count = dv.getUint32(10, true);
     const pad = dv.getUint16(14, true);
-    if (indexOffset < SAVE_HEADER_SIZE || indexOffset + count * SAVE_INDEX_SIZE !== blob.length) {
-        throw new SaveFormatError('index table does not run to EOF (index offset or count mismatch)');
+    // Bytes after the index are left over from a longer save the game wrote over; the game ignores them, so do we.
+    if (indexOffset < SAVE_HEADER_SIZE || indexOffset + count * SAVE_INDEX_SIZE > blob.length) {
+        throw new SaveFormatError('index table runs past the end of the file (index offset or count mismatch)');
     }
     const rows: IndexRow[] = [];
     for (let i = 0; i < count; i++) {

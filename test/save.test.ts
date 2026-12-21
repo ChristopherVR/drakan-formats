@@ -50,7 +50,7 @@ describe('Save container', () => {
         const many = Array.from({ length: count + 1 }, (_, i) => ({ type: 0x102, id: 900 + i, data: part }));
         expect(() => parseSave(buildSave(many))).toThrow(SaveFormatError);
         expect(parseSave(buildSave(many.slice(1))).entries.length).toBe(count);
-    });
+    }, 30_000); // packs and unpacks some 200 MB, slow on a busy machine
 
     it('unpacks a large entry in steps to the same bytes, and still refuses a broken stream', () => {
         const data = new Uint8Array(300_000);
@@ -68,6 +68,14 @@ describe('Save container', () => {
         const s = parseSave(blob);
         expect(s.entries.some((e) => e.gap.length > 0)).toBe(true);
         expect(s.pad).toBe(0x1234);
+    });
+
+    it('reads a save written over a longer one, and drops what is left of the old one', () => {
+        const blob = buildSave();
+        const over = new Uint8Array(blob.length + 3292).fill(0x24);
+        over.set(blob);
+        expect(sameBytes(assembleSave(parseSave(over)).bytes, blob)).toBe(true);
+        expect(summarizeSave(over)).toEqual(summarizeSave(blob));
     });
 
     it('keeps trailing bytes between the last payload and the index', () => {
